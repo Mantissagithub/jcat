@@ -1,4 +1,9 @@
-# jcat
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/jcat-logo-dark.png">
+    <img alt="jcat" src="assets/jcat-logo.png" width="280">
+  </picture>
+</h1>
 
 Read-only JSONL trace viewer. The Go implementation is the main package and uses Bubble Tea, Huh, and Lip Gloss. On a terminal, a named file opens in a two-pane record and field inspector. Pipes, stdin, and redirected output use the streaming formatter.
 
