@@ -5,6 +5,12 @@
   </picture>
 </h1>
 
+<p align="center">
+  <a href="assets/jcat.mp4"><img alt="jcat rendering Markdown and XML inside a JSONL trace, then jumping between messages" src="assets/jcat-demo.gif" width="720"></a>
+  <br>
+  <a href="assets/jcat.mp4">Watch the full video (45 s)</a>
+</p>
+
 Read-only JSONL trace viewer. The Go implementation is the main package and uses Bubble Tea, Huh, and Lip Gloss. On a terminal, a named file opens in a two-pane record and field inspector. Pipes, stdin, and redirected output use the streaming formatter.
 
 ```sh
