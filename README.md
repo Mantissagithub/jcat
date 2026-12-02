@@ -13,6 +13,19 @@
 
 Read-only JSONL trace viewer. The Go implementation is the main package and uses Bubble Tea, Huh, and Lip Gloss. On a terminal, a named file opens in a two-pane record and field inspector. Pipes, stdin, and redirected output use the streaming formatter.
 
+## Download
+
+Get the archive for Linux x86-64 or Apple Silicon macOS from [GitHub Releases](https://github.com/Mantissagithub/jcat/releases/latest). Each archive includes the Rust binary (`jcat`), the Go binary (`jgcat`), and `sample.jsonl`. Extract the archive and try either viewer from a terminal:
+
+```sh
+./jcat sample.jsonl
+./jgcat sample.jsonl
+```
+
+To run them from any directory, put the binaries in a directory on your `PATH`. Release checksums are listed in `SHA256SUMS`.
+
+## Build and usage
+
 ```sh
 go test ./...
 go vet ./...

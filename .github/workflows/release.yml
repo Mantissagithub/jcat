@@ -1,0 +1,57 @@
+name: Release binaries
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            platform: linux-x86_64
+          - runner: macos-15
+            platform: macos-arm64
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Test and build Go
+        run: |
+          go test ./...
+          go vet ./...
+          mkdir -p dist
+          CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o dist/jgcat .
+      - name: Test and build Rust
+        run: |
+          cargo +stable test --locked --manifest-path rust/Cargo.toml
+          cargo +stable build --release --locked --manifest-path rust/Cargo.toml
+          cp rust/target/release/jcat dist/jcat
+      - name: Package and smoke-test the archive
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          archive="jcat-${GITHUB_REF_NAME}-${PLATFORM}.tar.gz"
+          cp sample.jsonl dist/
+          tar -czf "$archive" -C dist jcat jgcat sample.jsonl
+          unpacked=$(mktemp -d)
+          tar -xzf "$archive" -C "$unpacked"
+          for binary in jcat jgcat; do
+            "$unpacked/$binary" --help
+            output=$("$unpacked/$binary" --plain --color never "$unpacked/sample.jsonl")
+            [[ "$output" == *service_started* ]]
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jcat-${{ github.ref_name }}-${{ matrix.platform }}
+          path: jcat-${{ github.ref_name }}-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
