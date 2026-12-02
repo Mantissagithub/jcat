@@ -13,16 +13,26 @@
 
 Read-only JSONL trace viewer. The Go implementation is the main package and uses Bubble Tea, Huh, and Lip Gloss. On a terminal, a named file opens in a two-pane record and field inspector. Pipes, stdin, and redirected output use the streaming formatter.
 
-## Download
+## Download v0.1.0
 
-Get the archive for Linux x86-64 or Apple Silicon macOS from [GitHub Releases](https://github.com/Mantissagithub/jcat/releases/latest). Each archive includes the Rust binary (`jcat`), the Go binary (`jgcat`), and `sample.jsonl`. Extract the archive and try either viewer from a terminal:
+| Platform | Download |
+| --- | --- |
+| Linux x86-64 | [jcat-v0.1.0-linux-x86_64.tar.gz](https://github.com/Mantissagithub/jcat/releases/download/v0.1.0/jcat-v0.1.0-linux-x86_64.tar.gz) |
+| Apple Silicon macOS | [jcat-v0.1.0-macos-arm64.tar.gz](https://github.com/Mantissagithub/jcat/releases/download/v0.1.0/jcat-v0.1.0-macos-arm64.tar.gz) |
+
+Each archive includes the Rust binary (`jcat`), the Go binary (`jgcat`), and `sample.jsonl`. You can run either binary without installing Go or Rust.
+
+Download [SHA256SUMS](https://github.com/Mantissagithub/jcat/releases/download/v0.1.0/SHA256SUMS) alongside your archive. From that directory, set `archive` to the filename you downloaded and verify it before extracting:
 
 ```sh
+archive=jcat-v0.1.0-linux-x86_64.tar.gz
+# On macOS, use archive=jcat-v0.1.0-macos-arm64.tar.gz instead.
+grep -F "  $archive" SHA256SUMS | shasum -a 256 -c
+tar -xzf "$archive"
 ./jcat sample.jsonl
-./jgcat sample.jsonl
 ```
 
-To run them from any directory, put the binaries in a directory on your `PATH`. Release checksums are listed in `SHA256SUMS`.
+Use `./jgcat sample.jsonl` to try the Go viewer. To run either from any directory, put the binaries in a directory on your `PATH`. See the [v0.1.0 release notes](https://github.com/Mantissagithub/jcat/releases/tag/v0.1.0) for the feature list.
 
 ## Build and usage
 
