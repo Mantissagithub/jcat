@@ -3,6 +3,15 @@ name: Release binaries
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag
+        required: true
+        type: string
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 permissions:
   contents: read
@@ -21,6 +30,8 @@ jobs:
             platform: macos-arm64
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -40,7 +51,7 @@ jobs:
         env:
           PLATFORM: ${{ matrix.platform }}
         run: |
-          archive="jcat-${GITHUB_REF_NAME}-${PLATFORM}.tar.gz"
+          archive="jcat-${RELEASE_TAG}-${PLATFORM}.tar.gz"
           cp sample.jsonl dist/
           tar -czf "$archive" -C dist jcat jgcat sample.jsonl
           unpacked=$(mktemp -d)
@@ -52,6 +63,6 @@ jobs:
           done
       - uses: actions/upload-artifact@v7
         with:
-          name: jcat-${{ github.ref_name }}-${{ matrix.platform }}
-          path: jcat-${{ github.ref_name }}-${{ matrix.platform }}.tar.gz
+          name: jcat-${{ env.RELEASE_TAG }}-${{ matrix.platform }}
+          path: jcat-${{ env.RELEASE_TAG }}-${{ matrix.platform }}.tar.gz
           if-no-files-found: error
