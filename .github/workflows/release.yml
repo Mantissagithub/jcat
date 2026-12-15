@@ -66,3 +66,31 @@ jobs:
           name: jcat-${{ env.RELEASE_TAG }}-${{ matrix.platform }}
           path: jcat-${{ env.RELEASE_TAG }}-${{ matrix.platform }}.tar.gz
           if-no-files-found: error
+
+  publish:
+    name: Publish release
+    needs: package
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: jcat-${{ env.RELEASE_TAG }}-*
+          path: dist
+          merge-multiple: true
+      - name: Write checksums and upload to the release
+        shell: bash
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum jcat-*.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+          # Keep existing release notes when re-running for a tag that already has a release.
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" jcat-*.tar.gz SHA256SUMS --clobber
+          else
+            gh release create "$RELEASE_TAG" jcat-*.tar.gz SHA256SUMS --verify-tag --generate-notes
+          fi
