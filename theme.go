@@ -50,7 +50,7 @@ type theme struct {
 
 	title, badge, label, selected, match lipgloss.Style
 	text, dim, keyHint, tabOn, tabOff    lipgloss.Style
-	sub, faint, heading, slow            lipgloss.Style
+	sub, faint, heading, slow, code      lipgloss.Style
 	value                                [rawLine + 1]lipgloss.Style
 	jsonKey, jsonString, jsonNumber      lipgloss.Style
 	jsonLiteral                          lipgloss.Style
@@ -179,6 +179,7 @@ func newTheme(p *palette) *theme {
 	t.faint = t.fg(plain, faintSlot)
 	t.heading = t.fg(bold, keySlot)
 	t.slow = t.fg(bold, toolSlot)
+	t.code = t.bg(t.fg(plain, txtSlot), codeSlot)
 	t.value[sectionLine] = t.fg(plain, keySlot)
 	t.value[stringLine] = t.fg(plain, txtSlot)
 	t.value[numberLine] = t.fg(plain, toolSlot)
@@ -231,6 +232,9 @@ func glamourStyle(p *palette) ansi.StyleConfig {
 	g.H1.Color = c(accSlot)
 	g.H1.BackgroundColor = nil
 	g.H6.Color = c(dimSlot)
+	for _, h := range []*ansi.StyleBlock{&g.H2, &g.H3, &g.H4, &g.H5, &g.H6} {
+		h.Prefix = ""
+	}
 	g.HorizontalRule.Color = c(faintSlot)
 	g.Link.Color = c(keySlot)
 	g.LinkText.Color = c(accSlot)

@@ -7,6 +7,9 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
+// railWidth fits four-digit record numbers and a status dot.
+const railWidth = 10
+
 // rect is a panel's outer size, border included.
 type rect struct{ w, h int }
 
@@ -20,6 +23,8 @@ type layout struct {
 	list, inspector rect
 
 	stats, table, summary rect
+
+	rail, chat, outline rect
 }
 
 // computeLayout is the only place that turns a terminal size into panel
@@ -33,6 +38,12 @@ func computeLayout(width, height int, s screen) layout {
 		l.stats = rect{width, 3}
 		l.table = rect{table, body - 3}
 		l.summary = rect{width - table, body - 3}
+	case chatScreen:
+		l.rail = rect{railWidth, body}
+		if width >= 100 {
+			l.outline = rect{max(22, width/4), body}
+		}
+		l.chat = rect{width - l.rail.w - l.outline.w, body}
 	default:
 		list := width * 35 / 100
 		l.list = rect{list, body}
@@ -47,8 +58,11 @@ func (m *model) layout() layout { return computeLayout(m.width, m.height, m.scre
 // each list panel is its title or column header.
 func (m *model) listRows() int {
 	l := m.layout()
-	if m.screen == overviewScreen {
+	switch m.screen {
+	case overviewScreen:
 		return max(1, l.table.rows()-1)
+	case chatScreen:
+		return l.rail.rows()
 	}
 	return max(1, l.list.rows()-1)
 }

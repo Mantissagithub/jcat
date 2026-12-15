@@ -78,9 +78,20 @@ func init() {
 	screens[fieldsScreen] = screenSpec{tab: "fields", bindings: inspectBindings("raw", goTo(rawScreen))}
 	screens[rawScreen] = screenSpec{tab: "raw", bindings: inspectBindings("fields", goTo(fieldsScreen))}
 	screens[chatScreen] = screenSpec{tab: "chat", bindings: []binding{
-		{keys: keys("esc"), label: "Esc", hint: "back", help: "Back to the overview", do: goTo(overviewScreen)},
-		{keys: keys("f"), label: "f", hint: "fields", help: "Inspect every field", do: goTo(fieldsScreen)},
+		{keys: keys("["), label: "[ ]", hint: "message", help: "Previous or next message", do: act(func(m *model) { m.chat.jump(-1) })},
+		{keys: keys("]"), do: act(func(m *model) { m.chat.jump(1) })},
+		{keys: keys("J"), label: "J/K", hint: "record", help: "Next or previous record", do: act(func(m *model) { m.move(1) })},
+		{keys: keys("K"), do: act(func(m *model) { m.move(-1) })},
+		{keys: keys("space"), label: "space", hint: "fold", help: "Fold or unfold the current message", do: act(func(m *model) { m.chat.toggleFold() })},
+		{keys: keys("j", "down"), label: "j/k", hint: "scroll", help: "Scroll the conversation", do: act(func(m *model) { m.chat.scroll(1) })},
+		{keys: keys("k", "up"), do: act(func(m *model) { m.chat.scroll(-1) })},
+		{keys: keys("f"), label: "f", hint: "fields", help: "Inspect every field, at the current message", do: act((*model).fieldsAtMessage)},
 		{keys: keys("r"), label: "r", hint: "raw", help: "Show the record as JSON", do: goTo(rawScreen)},
+		{keys: keys("esc"), label: "Esc", hint: "back", help: "Back to the overview", do: goTo(overviewScreen)},
+		{keys: keys("pgdown"), label: "PgUp/PgDn", help: "Scroll a page", do: act(func(m *model) { m.chat.scroll(m.layout().chat.rows() - 1) })},
+		{keys: keys("pgup"), do: act(func(m *model) { m.chat.scroll(1 - m.layout().chat.rows()) })},
+		{keys: keys("home"), label: "Home/End", help: "First or last message", do: act(func(m *model) { m.chat.cursor = chatCursor{}; m.chat.clamp() })},
+		{keys: keys("end"), do: act(func(m *model) { m.chat.cursor = chatCursor{msg: len(m.chat.blocks) - 1}; m.chat.clamp() })},
 	}}
 }
 

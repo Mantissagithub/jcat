@@ -76,6 +76,7 @@ type model struct {
 	screen, home screen
 	size         int64
 	sel          selection
+	chat         chatState
 
 	schema   schema
 	metrics  []metrics
@@ -286,8 +287,11 @@ func (m *model) loadSelected() {
 	if !m.sel.valid || m.sel.entry != idx {
 		m.sel = m.readSelection(idx)
 	}
-	if m.screen == fieldsScreen || m.screen == rawScreen {
+	switch m.screen {
+	case fieldsScreen, rawScreen:
 		m.loadInspector(idx)
+	case chatScreen:
+		m.syncChat(idx)
 	}
 }
 
@@ -581,6 +585,8 @@ func (m *model) View() tea.View {
 	switch m.screen {
 	case overviewScreen:
 		body = m.overviewBody(l)
+	case chatScreen:
+		body = m.chatBody(l)
 	default:
 		body = lipgloss.JoinHorizontal(lipgloss.Top, m.leftPanel(l.list.w, l.list.h), m.rightPanel(l.inspector.w, l.inspector.h))
 	}

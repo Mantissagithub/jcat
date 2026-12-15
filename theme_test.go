@@ -70,6 +70,8 @@ func TestNoColourScreensNeverEmitColourEscapes(t *testing.T) {
 	views := map[string]string{"fields": m.View().Content}
 	m.setScreen(overviewScreen)
 	views["overview"] = m.View().Content
+	m.setScreen(chatScreen)
+	views["chat"] = m.View().Content
 	m.setScreen(fieldsScreen)
 	m.key("r")
 	views["raw"] = m.View().Content
