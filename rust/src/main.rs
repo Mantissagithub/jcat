@@ -41,14 +41,21 @@ fn parse_args() -> Result<Option<Options>, String> {
             input = Some(arg);
             continue;
         }
-        match arg.as_str() {
+        let (name, inline_value) = match arg.split_once('=') {
+            Some((name, value)) if name == "--paging" || name == "--color" => {
+                (name.to_owned(), Some(value.to_owned()))
+            }
+            _ => (arg.clone(), None),
+        };
+        match name.as_str() {
             "--" => options_ended = true,
             "--help" | "-h" => return Ok(None),
             "--plain" => plain = true,
             "--interactive" => interactive = true,
             "--paging" | "--color" => {
-                let value = args
-                    .next()
+                let arg = name;
+                let value = inline_value
+                    .or_else(|| args.next())
                     .ok_or_else(|| format!("{arg} requires auto, always, or never"))?;
                 let mode = match value.as_str() {
                     "auto" => Mode::Auto,

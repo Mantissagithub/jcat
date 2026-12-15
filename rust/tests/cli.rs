@@ -129,3 +129,25 @@ fn interactive_flag_requires_terminal_but_plain_keeps_cli() {
     assert!(plain.status.success());
     assert!(String::from_utf8_lossy(&plain.stdout).contains("record 1"));
 }
+
+#[test]
+fn accepts_equals_form_for_value_options() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("input.jsonl");
+    fs::write(&file, b"{\"a\":1}\n").unwrap();
+    let result = jcat()
+        .args(["--paging=never", "--color=always"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(String::from_utf8_lossy(&result.stdout).contains("\x1b[36m\"a\""));
+    let bad = jcat().arg("--color=sometimes").arg(&file).output().unwrap();
+    assert_eq!(bad.status.code(), Some(2));
+    let empty = jcat().arg("--paging=").arg(&file).output().unwrap();
+    assert_eq!(empty.status.code(), Some(2));
+}
