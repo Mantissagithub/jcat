@@ -62,7 +62,6 @@ type model struct {
 	width, height               int
 	inspectorScroll, horizontal int
 	cachedWidth                 int
-	screen                      screen
 	cachedRaw                   bool
 	cachedEntry                 int
 	cachedLines                 []displayLine
@@ -73,6 +72,10 @@ type model struct {
 	previews                    map[int]string
 	color                       bool
 	done                        bool
+
+	screen, home screen
+	size         int64
+	sel          selection
 
 	schema   schema
 	metrics  []metrics
@@ -233,9 +236,46 @@ func (m *model) cacheVisiblePreviews() {
 		}
 	}
 }
+
+// selection is everything parsed from the selected record. The inspector,
+// the overview summary and chat all derive from it, so a record is read and
+// parsed once per visit.
+type selection struct {
+	valid    bool
+	entry    int
+	raw      []byte
+	root     *jsonNode
+	err      string
+	cells    [numColumns]cell
+	messages []traceMessage
+}
+
+func (m *model) readSelection(idx int) selection {
+	e := m.entries[idx]
+	sel := selection{valid: true, entry: idx}
+	data := make([]byte, e.length)
+	if _, err := m.file.ReadAt(data, e.offset); err != nil {
+		sel.err = "Read error: " + err.Error()
+		return sel
+	}
+	sel.raw = bytes.TrimRight(data, "\r\n")
+	root, err := parseNode(sel.raw)
+	if err != nil {
+		sel.err = fmt.Sprintf("Invalid JSON at physical line %d: %v", e.sourceLine, err)
+		return sel
+	}
+	sel.root = root
+	sel.cells = extract(sel.raw, m.schema)
+	sel.messages = traceMessages(root)
+	return sel
+}
+
+// loadSelected brings the caches in line with the selected record, the
+// screen and the terminal size. Each step is a no-op when its key matches.
 func (m *model) loadSelected() {
 	idx, ok := m.selectedEntry()
 	if !ok {
+		m.sel = selection{}
 		m.cachedEntry = -1
 		m.cachedLines = nil
 		m.messages = nil
@@ -243,6 +283,15 @@ func (m *model) loadSelected() {
 		m.matches = nil
 		return
 	}
+	if !m.sel.valid || m.sel.entry != idx {
+		m.sel = m.readSelection(idx)
+	}
+	if m.screen == fieldsScreen || m.screen == rawScreen {
+		m.loadInspector(idx)
+	}
+}
+
+func (m *model) loadInspector(idx int) {
 	width := m.layout().inspector.innerW()
 	raw := m.screen == rawScreen
 	if idx == m.cachedEntry && width == m.cachedWidth && raw == m.cachedRaw {
@@ -255,32 +304,20 @@ func (m *model) loadSelected() {
 			offset = m.inspectorScroll - m.messages[message].row
 		}
 	}
-	e := m.entries[idx]
 	m.cachedLines = nil
-	data := make([]byte, e.length)
-	if _, err := m.file.ReadAt(data, e.offset); err != nil {
-		m.cachedError = "Read error: " + err.Error()
-		m.cachedLines = nil
-	} else {
-		data = bytes.TrimRight(data, "\r\n")
-		if raw {
-			var pretty bytes.Buffer
-			if err := jsonIndent(&pretty, data); err != nil {
-				m.cachedError = fmt.Sprintf("Invalid JSON at physical line %d: %v", e.sourceLine, err)
-				m.cachedLines = nil
-			} else {
-				m.cachedError = ""
-				for _, line := range strings.Split(pretty.String(), "\n") {
-					m.cachedLines = append(m.cachedLines, displayLine{value: line, kind: rawLine})
-				}
-			}
-		} else if lines, err := displayFields(data, width); err != nil {
-			m.cachedError = fmt.Sprintf("Invalid JSON at physical line %d: %v", e.sourceLine, err)
-			m.cachedLines = nil
+	m.cachedError = m.sel.err
+	if raw && m.sel.raw != nil {
+		var pretty bytes.Buffer
+		if err := jsonIndent(&pretty, m.sel.raw); err != nil {
+			m.cachedError = fmt.Sprintf("Invalid JSON at physical line %d: %v", m.entries[idx].sourceLine, err)
 		} else {
 			m.cachedError = ""
-			m.cachedLines = lines
+			for _, line := range strings.Split(pretty.String(), "\n") {
+				m.cachedLines = append(m.cachedLines, displayLine{value: line, kind: rawLine})
+			}
 		}
+	} else if !raw && m.sel.root != nil {
+		m.cachedLines = fieldLines(m.sel.root, m.sel.messages, width)
 	}
 	m.cachedEntry = idx
 	m.cachedWidth = width
@@ -493,13 +530,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.String() == "ctrl+c" {
 			return m, tea.Quit
 		}
-		if m.promptForm == nil && !m.help && msg.String() == "/" {
-			target := inspectorSearch
-			if m.focus == listFocus {
-				target = listSearch
-			}
-			return m, m.startSearch(target)
-		}
 		if m.promptForm != nil {
 			if msg.String() == "esc" {
 				m.promptForm = nil
@@ -509,129 +539,17 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmd := m.updateSearchForm(msg)
 			return m, cmd
 		}
-		m.key(msg.String())
+		cmd := m.key(msg.String())
 		if m.done {
 			return m, tea.Quit
 		}
+		return m, cmd
 	default:
 		if m.promptForm != nil {
 			return m, m.updateSearchForm(msg)
 		}
 	}
 	return m, nil
-}
-func (m *model) key(key string) {
-	if key == "ctrl+c" || key == "q" {
-		m.done = true
-		return
-	}
-	if m.help {
-		switch key {
-		case "esc", "?":
-			m.help = false
-		case "j", "down":
-			m.helpScroll++
-		case "k", "up":
-			m.helpScroll = max(0, m.helpScroll-1)
-		case "pgdown":
-			m.helpScroll += 8
-		case "pgup":
-			m.helpScroll = max(0, m.helpScroll-8)
-		}
-		return
-	}
-	switch key {
-	case "q":
-		m.done = true
-	case "?":
-		m.help = true
-	case "tab":
-		if m.focus == listFocus {
-			m.focus = inspectorFocus
-		} else {
-			m.focus = listFocus
-		}
-	case "r":
-		if m.screen == rawScreen {
-			m.screen = fieldsScreen
-		} else {
-			m.screen = rawScreen
-		}
-		m.cachedEntry = -1
-		m.loadSelected()
-	case "esc":
-		if m.focus == listFocus {
-			m.leftQuery = ""
-			if err := m.filter(); err != nil {
-				m.cachedError = err.Error()
-			}
-		} else {
-			m.rightQuery = ""
-			m.rebuildMatches()
-		}
-	case "j", "down":
-		if m.focus == listFocus {
-			m.move(1)
-		} else {
-			m.inspectorScroll++
-			m.horizontal = 0
-		}
-	case "k", "up":
-		if m.focus == listFocus {
-			m.move(-1)
-		} else {
-			m.inspectorScroll = max(0, m.inspectorScroll-1)
-			m.horizontal = 0
-		}
-	case "h", "left":
-		if m.focus == inspectorFocus {
-			m.horizontal = max(0, m.horizontal-20)
-		}
-	case "l", "right":
-		if m.focus == inspectorFocus {
-			m.horizontal += 20
-		}
-	case "home":
-		if m.focus == listFocus {
-			m.selected = 0
-			m.horizontal = 0
-			m.loadSelected()
-		} else {
-			m.inspectorScroll = 0
-			m.horizontal = 0
-		}
-	case "end":
-		if m.focus == listFocus {
-			m.selected = max(0, len(m.visible)-1)
-			m.horizontal = 0
-			m.loadSelected()
-		} else {
-			m.inspectorScroll = m.lastInspectorRow()
-		}
-	case "pgdown":
-		if m.focus == listFocus {
-			m.move(m.listRows())
-		} else {
-			m.inspectorScroll += m.inspectorRows()
-		}
-	case "pgup":
-		if m.focus == listFocus {
-			m.move(-m.listRows())
-		} else {
-			m.inspectorScroll = max(0, m.inspectorScroll-m.inspectorRows())
-		}
-	case "n":
-		m.jumpMatch(true)
-	case "N":
-		m.jumpMatch(false)
-	case "[":
-		m.jumpMessage(-1)
-	case "]":
-		m.jumpMessage(1)
-	}
-	m.clampInspector()
-	m.cacheVisiblePreviews()
-	return
 }
 func (m *model) move(delta int) {
 	if len(m.visible) == 0 {
@@ -658,26 +576,16 @@ func (m *model) View() tea.View {
 		return tea.View{Content: "Resize terminal to at least 50 columns × 10 rows (q quits).", AltScreen: true}
 	}
 	m.cacheVisiblePreviews()
-	bodyHeight := m.height - 2
-	left := m.leftPanel(l.list.w, l.list.h)
-	right := m.rightPanel(l.inspector.w, l.inspector.h)
-	mode := "FIELDS"
-	if m.screen == rawScreen {
-		mode = "RAW JSON"
-	}
 	t := m.th()
-	header := ansi.Truncate(t.title.Render(" jcat  "+m.path)+"  "+t.badge.Render(mode), l.width, "")
-	panes := lipgloss.JoinHorizontal(lipgloss.Top, left, right)
-	messageKeys := ""
-	if len(m.messages) > 0 {
-		messageKeys = "[ / ] messages · "
-	}
-	footer := fmt.Sprintf(" %d/%d rows · %d matches │ %sTab focus · j/k move · h/l scroll · r fields/raw · / search · ? help · q quit", len(m.visible), len(m.entries), len(m.matches), messageKeys)
+	body := lipgloss.JoinHorizontal(lipgloss.Top, m.leftPanel(l.list.w, l.list.h), m.rightPanel(l.inspector.w, l.inspector.h))
 	if m.help {
-		footer = " Help: j/k or PgUp/PgDn scroll · q quit · Esc close"
+		bodyHeight := m.height - 2
+		hlines := strings.Split(m.helpText(), "\n")
+		from := min(m.helpScroll, len(hlines))
+		to := min(from+max(1, bodyHeight-2), len(hlines))
+		body = panel(t, rect{m.width - 8, bodyHeight}, true, "", "", strings.Join(hlines[from:to], "\n"))
 	}
-	footer = ansi.Truncate(footer, l.width, "")
-	content := header + "\n" + panes + "\n" + footer
+	content := m.header(l.width) + "\n" + body + "\n" + m.footer(l.width)
 	if m.promptForm != nil {
 		panelWidth := min(76, max(24, m.width-4))
 		formView := m.promptForm.View()
@@ -687,16 +595,9 @@ func (m *model) View() tea.View {
 		box := panel(t, rect{panelWidth, lipgloss.Height(formView) + 2}, true, "", "", formView)
 		content = lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box)
 	}
-	if m.help {
-		help := "KEYS\n  Tab             Switch panels\n  j/k, ↑/↓        Select record or scroll inspector\n  PageUp/PageDown, Home/End\n  /               Search focused panel with Huh input\n  Enter           Apply search; Esc cancels prompt\n  Esc             Clear the active search\n  n/N             Next/previous matching inspector row\n  [ / ]           Previous/next trace message in Fields\n  h/l or ←/→     Scroll horizontally in raw mode\n  r               Toggle Fields / Raw JSON\n  q / Ctrl-C      Quit\n\nSEARCH MANUAL\n  Case-insensitive literal substring, not regex or JSON field query.\n  Records searches full raw JSONL records. Fields searches displayed keys and values.\n  Raw JSON searches the selected pretty-printed record.\n  Enter applies; Esc cancels or clears. No-results can be cleared with Esc."
-		hlines := strings.Split(help, "\n")
-		from := min(m.helpScroll, len(hlines))
-		to := min(from+max(1, bodyHeight-2), len(hlines))
-		box := panel(t, rect{m.width - 8, bodyHeight}, true, "", "", strings.Join(hlines[from:to], "\n"))
-		content = header + "\n" + box + "\n" + footer
-	}
-	v := tea.View{Content: content, AltScreen: true}
-	return v
+	// The terminal's own colours (OSC 10/11), not SGR, so they are unset
+	// with colour off.
+	return tea.View{Content: content, AltScreen: true, BackgroundColor: t.color(bgSlot), ForegroundColor: t.color(txtSlot)}
 }
 func (m *model) leftPanel(width, height int) string {
 	inner := max(1, width-4)
@@ -841,7 +742,14 @@ func runTUI(path string, color bool) error {
 		file.Close()
 		return fmt.Errorf("%s: %w", path, err)
 	}
+	info, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return fmt.Errorf("%s: %w", path, err)
+	}
 	m := newModel(filepath.Base(path), file, entries, color)
+	m.size = info.Size()
+	m.screen, m.home = overviewScreen, overviewScreen
 	m.loadSelected()
 	m.cacheVisiblePreviews()
 	p := tea.NewProgram(m)

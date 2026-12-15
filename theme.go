@@ -49,6 +49,7 @@ type theme struct {
 	pal *palette
 
 	title, badge, label, selected, match lipgloss.Style
+	text, dim, keyHint, tabOn, tabOff    lipgloss.Style
 	value                                [rawLine + 1]lipgloss.Style
 	jsonKey, jsonString, jsonNumber      lipgloss.Style
 	jsonLiteral                          lipgloss.Style
@@ -108,6 +109,10 @@ func newTheme(p *palette) *theme {
 	bold := plain.Bold(true)
 	t.title = t.fg(bold, accSlot)
 	t.label = t.fg(bold, accSlot)
+	t.text = t.fg(plain, txtSlot)
+	t.dim = t.fg(plain, dimSlot)
+	t.keyHint = t.fg(bold, txtSlot)
+	t.tabOff = t.fg(plain.Padding(0, 1), dimSlot)
 	t.value[sectionLine] = t.fg(plain, keySlot)
 	t.value[stringLine] = t.fg(plain, txtSlot)
 	t.value[numberLine] = t.fg(plain, toolSlot)
@@ -119,6 +124,7 @@ func newTheme(p *palette) *theme {
 	t.jsonLiteral = t.fg(plain, asstSlot)
 	if p == nil {
 		t.badge = bold.Padding(0, 1).Reverse(true)
+		t.tabOn = t.badge
 		t.selected = bold.Reverse(true)
 		t.match = plain.Reverse(true)
 		t.huh = huh.ThemeBase
@@ -128,6 +134,7 @@ func newTheme(p *palette) *theme {
 	t.value[boolLine] = t.value[boolLine].Bold(true)
 	t.value[nullLine] = t.value[nullLine].Italic(true)
 	t.badge = t.bg(t.fg(bold.Padding(0, 1), bgSlot), accSlot)
+	t.tabOn = t.badge
 	t.selected = t.bg(t.fg(bold, txtSlot), selSlot)
 	t.match = t.bg(t.fg(bold, bgSlot), matchSlot)
 	t.glamour = glamourStyle(p)
