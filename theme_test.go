@@ -59,10 +59,8 @@ func openTestModel(t *testing.T, color bool, width, height int, records ...strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &model{path: "traces.jsonl", file: file, entries: entries, cachedEntry: -1, previews: map[int]string{}, color: color, width: width, height: height}
-	for i := range entries {
-		m.visible = append(m.visible, i)
-	}
+	m := newModel("traces.jsonl", file, entries, color)
+	m.width, m.height = width, height
 	m.loadSelected()
 	return m
 }

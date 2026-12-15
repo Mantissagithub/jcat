@@ -73,6 +73,23 @@ type model struct {
 	previews                    map[int]string
 	color                       bool
 	done                        bool
+
+	schema   schema
+	metrics  []metrics
+	agg      aggregate
+	scanNext int
+}
+
+func newModel(path string, file *os.File, entries []entry, color bool) *model {
+	m := &model{path: path, file: file, entries: entries, focus: listFocus, cachedEntry: -1, previews: make(map[int]string), color: color}
+	m.visible = make([]int, len(entries))
+	for i := range entries {
+		m.visible[i] = i
+	}
+	m.schema = detectSchema(file, entries)
+	m.metrics = make([]metrics, len(entries))
+	m.agg.done = !m.schema.scans() || len(entries) == 0
+	return m
 }
 
 func indexFile(file *os.File) ([]entry, error) {
@@ -190,7 +207,9 @@ func (m *model) cacheVisiblePreviews() {
 		end = len(m.visible)
 	}
 	for _, i := range m.visible[first:end] {
-		if _, ok := m.previews[i]; ok {
+		_, cached := m.previews[i]
+		unscanned := m.metrics != nil && m.metrics[i].status == unscanned
+		if cached && !unscanned {
 			continue
 		}
 		if len(m.previews) >= summaryCacheLimit {
@@ -200,8 +219,17 @@ func (m *model) cacheVisiblePreviews() {
 		raw := make([]byte, e.length)
 		if _, err := m.file.ReadAt(raw, e.offset); err != nil {
 			m.previews[i] = e.preview
+			continue
+		}
+		raw = bytes.TrimRight(raw, "\r\n")
+		cells := extract(raw, m.schema)
+		if unscanned {
+			m.metrics[i] = metricsOf(cells)
+		}
+		if cells[titleCol].set {
+			m.previews[i] = truncateRunes(cells[titleCol].text, previewLimit)
 		} else {
-			m.previews[i] = summary(bytes.TrimRight(raw, "\r\n"))
+			m.previews[i] = summary(raw)
 		}
 	}
 }
@@ -440,9 +468,16 @@ func (m *model) jumpMatch(forward bool) {
 	m.inspectorScroll = m.matches[m.matchCursor].line
 	m.horizontal = m.matches[m.matchCursor].column
 }
-func (m *model) Init() tea.Cmd { return nil }
+func (m *model) Init() tea.Cmd {
+	if m.agg.done {
+		return nil
+	}
+	return scanCmd(m.file, m.entries, m.schema, 0)
+}
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case scanChunkMsg:
+		return m, m.onScanChunk(msg)
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
@@ -806,11 +841,7 @@ func runTUI(path string, color bool) error {
 		file.Close()
 		return fmt.Errorf("%s: %w", path, err)
 	}
-	m := &model{path: filepath.Base(path), file: file, entries: entries, selected: 0, focus: listFocus, cachedEntry: -1, previews: make(map[int]string), color: color}
-	m.visible = make([]int, len(entries))
-	for i := range entries {
-		m.visible[i] = i
-	}
+	m := newModel(filepath.Base(path), file, entries, color)
 	m.loadSelected()
 	m.cacheVisiblePreviews()
 	p := tea.NewProgram(m)
