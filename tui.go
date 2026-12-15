@@ -237,7 +237,7 @@ func (m *model) loadSelected() {
 		raw = bytes.TrimRight(raw, "\r\n")
 		if m.rawMode {
 			var pretty bytes.Buffer
-			if err := json.Indent(&pretty, raw, "", "  "); err != nil {
+			if err := jsonIndent(&pretty, raw); err != nil {
 				m.cachedError = fmt.Sprintf("Invalid JSON at physical line %d: %v", e.sourceLine, err)
 				m.cachedLines = nil
 			} else {

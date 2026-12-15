@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"strings"
 	"syscall"
+	"unicode/utf8"
 
 	"golang.org/x/term"
 )
@@ -169,7 +170,17 @@ func main() {
 		fatal(err.Error())
 	}
 }
-func jsonIndent(out *bytes.Buffer, raw []byte) error { return json.Indent(out, raw, "", "  ") }
+
+// JSON text must be UTF-8 (RFC 8259); encoding/json would pass bad bytes through.
+func jsonIndent(out *bytes.Buffer, raw []byte) error {
+	if !utf8.Valid(raw) {
+		return errInvalidUTF8
+	}
+	return json.Indent(out, raw, "", "  ")
+}
+
+var errInvalidUTF8 = errors.New("invalid UTF-8")
+
 func colorJSON(raw []byte) []byte {
 	var out bytes.Buffer
 	for i := 0; i < len(raw); {

@@ -402,3 +402,14 @@ func TestNoColorViewDoesNotUseColorAttributes(t *testing.T) {
 		t.Fatal("color attributes emitted with colors disabled")
 	}
 }
+
+func TestInvalidUTF8IsRejectedLikeMalformedJSON(t *testing.T) {
+	var output bytes.Buffer
+	err := render(strings.NewReader("{}\n{\"s\":\"\xff\xfe\"}\n"), &output, "trace.jsonl", false)
+	if err == nil || !strings.Contains(err.Error(), "trace.jsonl: invalid JSON at physical line 2: invalid UTF-8") {
+		t.Fatalf("unexpected error %v", err)
+	}
+	if _, err := displayFields([]byte("{\"s\":\"\xff\"}"), 80); err == nil {
+		t.Fatal("inspector fields accepted invalid UTF-8")
+	}
+}

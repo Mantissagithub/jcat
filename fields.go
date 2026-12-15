@@ -151,6 +151,9 @@ func decodeNode(dec *json.Decoder) (*jsonNode, error) {
 }
 
 func parseNode(raw []byte) (*jsonNode, error) {
+	if !utf8.Valid(raw) {
+		return nil, errInvalidUTF8
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	n, err := decodeNode(dec)
