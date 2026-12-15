@@ -62,42 +62,6 @@ type displayLine struct {
 	messageRole string
 }
 
-type fieldPath uint8
-
-const (
-	otherField fieldPath = iota
-	recordObject
-	tracesArray
-	traceObject
-	nodesArray
-	traceNode
-	traceMessage
-)
-
-func (p fieldPath) field(key string) fieldPath {
-	switch {
-	case p == recordObject && key == "traces":
-		return tracesArray
-	case p == traceObject && key == "nodes":
-		return nodesArray
-	case p == traceNode && key == "message":
-		return traceMessage
-	default:
-		return otherField
-	}
-}
-
-func (p fieldPath) item() fieldPath {
-	switch p {
-	case tracesArray:
-		return traceObject
-	case nodesArray:
-		return traceNode
-	default:
-		return otherField
-	}
-}
-
 type wrapSegment struct {
 	text       string
 	start, end int
@@ -174,6 +138,16 @@ func displayFields(raw []byte, width int) ([]displayLine, error) {
 	if err != nil {
 		return nil, err
 	}
+	return fieldLines(n, traceMessages(n), width), nil
+}
+
+// fieldLines marks the section line of each trace message with its role, so
+// [ and ] land on the same messages the chat screen shows.
+func fieldLines(n *jsonNode, msgs []traceMessage, width int) []displayLine {
+	anchors := make(map[*jsonNode]string, len(msgs))
+	for _, msg := range msgs {
+		anchors[msg.node] = msg.role
+	}
 	lines := make([]displayLine, 0, 32)
 	width = max(18, width)
 	sequence := 0
@@ -181,17 +155,15 @@ func displayFields(raw []byte, width int) ([]displayLine, error) {
 		if len(n.fields) == 0 {
 			lines = append(lines, displayLine{value: "Empty object", kind: sectionLine})
 		} else {
-			appendFields(&lines, n.fields, 0, width, &sequence, recordObject)
+			appendFields(&lines, n.fields, 0, width, &sequence, anchors)
 		}
-	} else if n.kind == arrayNode {
-		appendValue(&lines, "Value", n, 0, 8, width, &sequence, otherField)
 	} else {
-		appendValue(&lines, "Value", n, 0, 8, width, &sequence, otherField)
+		appendValue(&lines, "Value", n, 0, 8, width, &sequence, anchors)
 	}
-	return lines, nil
+	return lines
 }
 
-func appendFields(lines *[]displayLine, fields []jsonField, depth, width int, sequence *int, path fieldPath) {
+func appendFields(lines *[]displayLine, fields []jsonField, depth, width int, sequence *int, anchors map[*jsonNode]string) {
 	labelWidth := 0
 	for _, field := range fields {
 		labelWidth = max(labelWidth, lipgloss.Width(safeText(field.key)))
@@ -204,14 +176,14 @@ func appendFields(lines *[]displayLine, fields []jsonField, depth, width int, se
 				*sequence++
 				*lines = append(*lines, displayLine{depth: depth, label: segment.text, labelWidth: lipgloss.Width(segment.text), kind: keyLine, searchText: label, sourceID: *sequence, start: segment.start, end: segment.end})
 			}
-			appendValue(lines, "", field.value, depth, 0, width, sequence, path.field(field.key))
+			appendValue(lines, "", field.value, depth, 0, width, sequence, anchors)
 		} else {
-			appendValue(lines, label, field.value, depth, labelWidth, width, sequence, path.field(field.key))
+			appendValue(lines, label, field.value, depth, labelWidth, width, sequence, anchors)
 		}
 	}
 }
 
-func appendValue(lines *[]displayLine, label string, n *jsonNode, depth, labelWidth, width int, sequence *int, path fieldPath) {
+func appendValue(lines *[]displayLine, label string, n *jsonNode, depth, labelWidth, width int, sequence *int, anchors map[*jsonNode]string) {
 	indent := depth * 2
 	valueWidth := max(12, width-indent-labelWidth-4)
 	*sequence++
@@ -224,16 +196,9 @@ func appendValue(lines *[]displayLine, label string, n *jsonNode, depth, labelWi
 		}
 		value := fmt.Sprintf("Object · %d fields", len(n.fields))
 		line := displayLine{depth: depth, label: label, labelWidth: labelWidth, value: value, kind: sectionLine, searchText: value, sourceID: id, end: len(value)}
-		if path == traceMessage {
-			for _, field := range n.fields {
-				if field.key == "role" && field.value.kind == stringNode {
-					line.messageRole = strings.Join(strings.Fields(safeText(field.value.text)), " ")
-					break
-				}
-			}
-		}
+		line.messageRole = anchors[n]
 		*lines = append(*lines, line)
-		appendFields(lines, n.fields, depth+1, width, sequence, path)
+		appendFields(lines, n.fields, depth+1, width, sequence, anchors)
 	case arrayNode:
 		if len(n.items) == 0 {
 			*lines = append(*lines, displayLine{depth: depth, label: label, labelWidth: labelWidth, value: "Empty array", kind: sectionLine, searchText: "Empty array", sourceID: id, end: len("Empty array")})
@@ -246,7 +211,7 @@ func appendValue(lines *[]displayLine, label string, n *jsonNode, depth, labelWi
 			itemWidth = max(itemWidth, len(fmt.Sprint(i+1)))
 		}
 		for i, item := range n.items {
-			appendValue(lines, fmt.Sprintf("%0*d", itemWidth, i+1), item, depth+1, itemWidth, width, sequence, path.item())
+			appendValue(lines, fmt.Sprintf("%0*d", itemWidth, i+1), item, depth+1, itemWidth, width, sequence, anchors)
 		}
 	case stringNode:
 		if n.text == "" {
