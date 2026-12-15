@@ -157,6 +157,15 @@ type schema [numColumns]uint8
 
 func (s schema) has(c column) bool { return s[c] > 0 }
 
+// label names a detected column after its source field, e.g. "event".
+func (s schema) label(c column, fallback string) string {
+	if !s.has(c) {
+		return fallback
+	}
+	path := candidates[c][s[c]-1].path
+	return path[len(path)-1]
+}
+
 func (s schema) hasTable() bool {
 	return s.has(statusCol) || s.has(titleCol) || s.has(latencyCol) || s.has(tokensInCol)
 }

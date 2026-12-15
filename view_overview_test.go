@@ -96,3 +96,11 @@ func TestOverviewFilterNarrowsTheTable(t *testing.T) {
 		t.Fatal("Esc should clear the record filter and stay on the overview")
 	}
 }
+
+func TestOverviewNamesTheTitleColumnAfterItsField(t *testing.T) {
+	m := openOverview(t, 120, 32, `{"level":"info","event":"service_started"}`, `{"level":"error","event":"upstream_timeout"}`)
+	view := ansi.Strip(m.View().Content)
+	if !strings.Contains(view, " #   event") || !strings.Contains(view, "service_started") {
+		t.Fatalf("title column should be headed by its field name:\n%s", view)
+	}
+}

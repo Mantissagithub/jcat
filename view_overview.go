@@ -152,7 +152,7 @@ func (m *model) recordTable(r rect) string {
 		right += 8
 	}
 	titleW := max(4, inner-1-numW-3-right)
-	header := " " + padLeft("#", numW) + "   " + padRight("task", titleW)
+	header := " " + padLeft("#", numW) + "   " + padRight(m.schema.label(titleCol, "title"), titleW)
 	if !m.schema.hasTable() {
 		header = " " + padLeft("#", numW) + "   record"
 	}
