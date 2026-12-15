@@ -50,6 +50,7 @@ type theme struct {
 
 	title, badge, label, selected, match lipgloss.Style
 	text, dim, keyHint, tabOn, tabOff    lipgloss.Style
+	sub, faint, heading, slow            lipgloss.Style
 	value                                [rawLine + 1]lipgloss.Style
 	jsonKey, jsonString, jsonNumber      lipgloss.Style
 	jsonLiteral                          lipgloss.Style
@@ -103,6 +104,67 @@ func (t *theme) border(focused bool) color.Color {
 	return t.color(faintSlot)
 }
 
+// onSel puts a style on the selection highlight: a background in colour,
+// reverse video without it.
+func (t *theme) onSel(s lipgloss.Style) lipgloss.Style {
+	if t.pal == nil {
+		return s.Reverse(true)
+	}
+	return t.bg(s, selSlot)
+}
+
+var roleSlots = map[string]slot{"system": dimSlot, "user": keySlot, "assistant": asstSlot, "tool": toolSlot}
+
+func (t *theme) role(role string) lipgloss.Style {
+	c, ok := roleSlots[role]
+	if !ok {
+		c = subSlot
+	}
+	return t.fg(lipgloss.NewStyle(), c)
+}
+
+// roleGlyph fills role strips. Without colour each role gets its own shade.
+func (t *theme) roleGlyph(role string) string {
+	if t.pal != nil {
+		return "█"
+	}
+	switch role {
+	case "system":
+		return "░"
+	case "user":
+		return "▒"
+	case "assistant":
+		return "▓"
+	case "tool":
+		return "█"
+	}
+	return "▪"
+}
+
+// status returns a record's status dot and its style. Without colour the
+// glyph itself tells errors apart.
+func (t *theme) status(k statusKind) (string, lipgloss.Style) {
+	plain := lipgloss.NewStyle()
+	switch {
+	case k == unscanned:
+		return " ", plain
+	case t.pal == nil && k == statusError:
+		return "✕", plain
+	case t.pal == nil && k == statusNone:
+		return "·", plain
+	case k == statusOK:
+		return "●", t.fg(plain, okSlot)
+	case k == statusError:
+		return "●", t.fg(plain, errSlot)
+	}
+	return "●", t.fg(plain, faintSlot)
+}
+
+func (t *theme) statusGlyph(k statusKind) string {
+	glyph, style := t.status(k)
+	return style.Render(glyph)
+}
+
 func newTheme(p *palette) *theme {
 	t := &theme{pal: p}
 	plain := lipgloss.NewStyle()
@@ -113,6 +175,10 @@ func newTheme(p *palette) *theme {
 	t.dim = t.fg(plain, dimSlot)
 	t.keyHint = t.fg(bold, txtSlot)
 	t.tabOff = t.fg(plain.Padding(0, 1), dimSlot)
+	t.sub = t.fg(plain, subSlot)
+	t.faint = t.fg(plain, faintSlot)
+	t.heading = t.fg(bold, keySlot)
+	t.slow = t.fg(bold, toolSlot)
 	t.value[sectionLine] = t.fg(plain, keySlot)
 	t.value[stringLine] = t.fg(plain, txtSlot)
 	t.value[numberLine] = t.fg(plain, toolSlot)

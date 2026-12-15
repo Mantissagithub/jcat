@@ -577,7 +577,13 @@ func (m *model) View() tea.View {
 	}
 	m.cacheVisiblePreviews()
 	t := m.th()
-	body := lipgloss.JoinHorizontal(lipgloss.Top, m.leftPanel(l.list.w, l.list.h), m.rightPanel(l.inspector.w, l.inspector.h))
+	var body string
+	switch m.screen {
+	case overviewScreen:
+		body = m.overviewBody(l)
+	default:
+		body = lipgloss.JoinHorizontal(lipgloss.Top, m.leftPanel(l.list.w, l.list.h), m.rightPanel(l.inspector.w, l.inspector.h))
+	}
 	if m.help {
 		bodyHeight := m.height - 2
 		hlines := strings.Split(m.helpText(), "\n")

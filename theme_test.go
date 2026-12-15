@@ -68,6 +68,9 @@ func openTestModel(t *testing.T, color bool, width, height int, records ...strin
 func TestNoColourScreensNeverEmitColourEscapes(t *testing.T) {
 	m := openTestModel(t, false, 120, 32, traceRecord, plainRecord)
 	views := map[string]string{"fields": m.View().Content}
+	m.setScreen(overviewScreen)
+	views["overview"] = m.View().Content
+	m.setScreen(fieldsScreen)
 	m.key("r")
 	views["raw"] = m.View().Content
 	m.key("?")

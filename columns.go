@@ -406,9 +406,10 @@ func (h *latencyHistogram) quantile(q float64) float32 {
 		seen += int(c)
 		if seen > rank {
 			if i == 0 {
-				return 0.5
+				return 0
 			}
-			return float32(math.Pow(histBase, float64(i)-0.5))
+			// The bucket's lower edge, so every value counted in it compares >= the quantile.
+			return float32(math.Pow(histBase, float64(i-1)))
 		}
 	}
 	return 0

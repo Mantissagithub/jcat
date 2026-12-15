@@ -18,6 +18,8 @@ type layout struct {
 	tooSmall bool
 
 	list, inspector rect
+
+	stats, table, summary rect
 }
 
 // computeLayout is the only place that turns a terminal size into panel
@@ -25,17 +27,36 @@ type layout struct {
 func computeLayout(width, height int, s screen) layout {
 	l := layout{width: width, tooSmall: width < 50 || height < 10}
 	body := height - 2
-	list := width * 35 / 100
-	l.list = rect{list, body}
-	l.inspector = rect{width - list, body}
+	switch s {
+	case overviewScreen:
+		table := width * 52 / 100
+		l.stats = rect{width, 3}
+		l.table = rect{table, body - 3}
+		l.summary = rect{width - table, body - 3}
+	default:
+		list := width * 35 / 100
+		l.list = rect{list, body}
+		l.inspector = rect{width - list, body}
+	}
 	return l
 }
 
 func (m *model) layout() layout { return computeLayout(m.width, m.height, m.screen) }
 
-// The first row inside each fields/raw panel is its title.
-func (m *model) listRows() int      { return max(1, m.layout().list.rows()-1) }
-func (m *model) inspectorRows() int { return max(1, m.layout().inspector.rows()-1) }
+// listRows is how many records the screen's record list shows; one row of
+// each list panel is its title or column header.
+func (m *model) listRows() int {
+	l := m.layout()
+	if m.screen == overviewScreen {
+		return max(1, l.table.rows()-1)
+	}
+	return max(1, l.list.rows()-1)
+}
+
+func (m *model) inspectorRows() int {
+	l := computeLayout(m.width, m.height, fieldsScreen)
+	return max(1, l.inspector.rows()-1)
+}
 
 // panel draws a rounded box of exactly r, clipping body rows to fit. A title
 // is set into the top border.
