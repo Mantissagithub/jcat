@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"charm.land/glamour/v2"
-	"charm.land/glamour/v2/styles"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -28,10 +27,7 @@ func renderField(text string) []string {
 	if !markdownSyntax.MatchString(text) {
 		return nil
 	}
-	style := styles.DarkStyleConfig
-	style.Document.Margin = nil
-	style.Document.Color = nil
-	renderer, err := glamour.NewTermRenderer(glamour.WithStyles(style), glamour.WithWordWrap(0))
+	renderer, err := glamour.NewTermRenderer(glamour.WithStyles(colorTheme.glamour), glamour.WithWordWrap(0))
 	if err != nil {
 		return nil
 	}
@@ -189,7 +185,7 @@ func renderXML(text string) (string, error) {
 		}
 		text := safeText(part.text)
 		if part.markup {
-			text = "\x1b[36m" + strings.ReplaceAll(text, "\n", "\x1b[0m\n\x1b[36m") + "\x1b[0m"
+			text = colorTheme.xmlMarkup + strings.ReplaceAll(text, "\n", "\x1b[0m\n"+colorTheme.xmlMarkup) + "\x1b[0m"
 		}
 		out.WriteString(text)
 	}

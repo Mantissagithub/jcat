@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"image/color"
 	"os"
 	"path/filepath"
 	"strings"
@@ -398,12 +397,8 @@ func (m *model) startSearch(target searchTarget) tea.Cmd {
 		scope = "raw JSON"
 	}
 	input := huh.NewInput().Title("Search " + scope).Description("Literal text · Enter apply · Esc cancel").Value(&m.promptValue)
-	theme := huh.ThemeCharm
-	if !m.color {
-		theme = huh.ThemeBase
-	}
 	formWidth := min(72, max(20, m.width-12))
-	m.promptForm = huh.NewForm(huh.NewGroup(input)).WithTheme(huh.ThemeFunc(theme)).WithWidth(formWidth).WithHeight(8)
+	m.promptForm = huh.NewForm(huh.NewGroup(input)).WithTheme(m.th().huh).WithWidth(formWidth).WithHeight(8)
 	return m.promptForm.Init()
 }
 
@@ -639,7 +634,8 @@ func (m *model) View() tea.View {
 	if m.rawMode {
 		mode = "RAW JSON"
 	}
-	header := titleStyle(m.color).Render(" jcat  "+m.path) + "  " + badgeStyle(m.color).Render(mode)
+	t := m.th()
+	header := t.title.Render(" jcat  "+m.path) + "  " + t.badge.Render(mode)
 	panes := lipgloss.JoinHorizontal(lipgloss.Top, left, right)
 	messageKeys := ""
 	if len(m.messages) > 0 {
@@ -656,7 +652,7 @@ func (m *model) View() tea.View {
 		if !m.color {
 			formView = ansi.Strip(formView)
 		}
-		panel := lipgloss.NewStyle().Width(panelWidth).Border(lipgloss.RoundedBorder()).BorderForeground(panelColor(true, m.color)).Padding(0, 1).Render(formView)
+		panel := lipgloss.NewStyle().Width(panelWidth).Border(lipgloss.RoundedBorder()).BorderForeground(t.border(true)).Padding(0, 1).Render(formView)
 		content = lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, panel)
 	}
 	if m.help {
@@ -664,7 +660,7 @@ func (m *model) View() tea.View {
 		hlines := strings.Split(help, "\n")
 		from := min(m.helpScroll, len(hlines))
 		to := min(from+max(1, bodyHeight-2), len(hlines))
-		panel := lipgloss.NewStyle().Width(m.width-8).Height(bodyHeight).Border(lipgloss.RoundedBorder()).BorderForeground(panelColor(true, m.color)).Padding(0, 1).Render(strings.Join(hlines[from:to], "\n"))
+		panel := lipgloss.NewStyle().Width(m.width-8).Height(bodyHeight).Border(lipgloss.RoundedBorder()).BorderForeground(t.border(true)).Padding(0, 1).Render(strings.Join(hlines[from:to], "\n"))
 		content = header + "\n" + panel + "\n" + footer
 	}
 	v := tea.View{Content: content, AltScreen: true}
@@ -680,7 +676,7 @@ func (m *model) leftPanel(width, height int) string {
 	if m.leftQuery != "" {
 		title += " /" + m.leftQuery
 	}
-	rows = append(rows, titleStyle(m.color).Render(truncateRunes(title, inner)))
+	rows = append(rows, m.th().title.Render(truncateRunes(title, inner)))
 	if len(m.visible) == 0 {
 		rows = append(rows, "No records match this filter")
 	} else {
@@ -689,18 +685,15 @@ func (m *model) leftPanel(width, height int) string {
 			line := fmt.Sprintf("#%d %s", idx+1, preview)
 			line = truncateRunes(line, inner)
 			if idx == m.visible[m.selected] {
-				if m.color {
-					line = lipgloss.NewStyle().Background(lipgloss.Color("#55DDF0")).Foreground(lipgloss.Color("#111111")).Bold(true).Render(padRunes(line, inner))
-				} else {
-					line = lipgloss.NewStyle().Reverse(true).Bold(true).Render(padRunes(line, inner))
-				}
+				line = m.th().selected.Render(padRunes(line, inner))
 			}
 			rows = append(rows, line)
 		}
 	}
-	return lipgloss.NewStyle().Width(width).Height(height).Border(lipgloss.RoundedBorder()).BorderForeground(panelColor(m.focus == listFocus, m.color)).Padding(0, 1).Render(strings.Join(rows, "\n"))
+	return lipgloss.NewStyle().Width(width).Height(height).Border(lipgloss.RoundedBorder()).BorderForeground(m.th().border(m.focus == listFocus)).Padding(0, 1).Render(strings.Join(rows, "\n"))
 }
 func (m *model) rightPanel(width, height int) string {
+	t := m.th()
 	inner := max(1, width-4)
 	rows := make([]string, 0, max(1, height-2))
 	idx, ok := m.selectedEntry()
@@ -725,7 +718,7 @@ func (m *model) rightPanel(width, height int) string {
 			}
 		}
 	}
-	rows = append(rows, titleStyle(m.color).Render(truncateRunes(title, inner)))
+	rows = append(rows, t.title.Render(truncateRunes(title, inner)))
 	if m.cachedError != "" {
 		rows = append(rows, truncateRunes(m.cachedError, inner))
 	} else if len(m.cachedLines) == 0 {
@@ -744,12 +737,12 @@ func (m *model) rightPanel(width, height int) string {
 				padding := max(0, item.labelWidth-lipgloss.Width(item.label))
 				label := item.label
 				if label != "" {
-					label = labelStyle(m.color).Render(label)
+					label = t.label.Render(label)
 				}
 				if item.kind == keyLine {
 					line = indent + label
 				} else {
-					value := valueStyle(item.kind, m.color).Render(line)
+					value := t.value[item.kind].Render(line)
 					if m.color && item.styled != "" {
 						value = item.styled
 					}
@@ -757,7 +750,7 @@ func (m *model) rightPanel(width, height int) string {
 				}
 			} else {
 				line = runeSlice(line, m.horizontal, inner-6)
-				line = syntax(line, m.color)
+				line = syntax(line, t)
 			}
 			prefix := ""
 			if m.rawMode {
@@ -772,65 +765,12 @@ func (m *model) rightPanel(width, height int) string {
 				}
 			}
 			if m.rightQuery != "" && lineMatched {
-				if m.color {
-					styled = lipgloss.NewStyle().Background(lipgloss.Color("#444444")).Bold(true).Render(line)
-				} else {
-					styled = lipgloss.NewStyle().Reverse(true).Render(line)
-				}
+				styled = t.match.Render(line)
 			}
 			rows = append(rows, styled)
 		}
 	}
-	return lipgloss.NewStyle().Width(width).Height(height).Border(lipgloss.RoundedBorder()).BorderForeground(panelColor(m.focus == inspectorFocus, m.color)).Padding(0, 1).Render(strings.Join(rows, "\n"))
-}
-func titleStyle(color bool) lipgloss.Style {
-	if color {
-		return lipgloss.NewStyle().Foreground(lipgloss.Color("#55DDF0")).Bold(true)
-	}
-	return lipgloss.NewStyle().Bold(true)
-}
-func badgeStyle(color bool) lipgloss.Style {
-	style := lipgloss.NewStyle().Bold(true).Padding(0, 1)
-	if color {
-		return style.Foreground(lipgloss.Color("#111111")).Background(lipgloss.Color("#55DDF0"))
-	}
-	return style.Reverse(true)
-}
-func labelStyle(color bool) lipgloss.Style {
-	style := lipgloss.NewStyle().Bold(true)
-	if color {
-		return style.Foreground(lipgloss.Color("#55DDF0"))
-	}
-	return style
-}
-func valueStyle(kind lineKind, color bool) lipgloss.Style {
-	style := lipgloss.NewStyle()
-	if !color {
-		return style
-	}
-	switch kind {
-	case sectionLine:
-		return style.Foreground(lipgloss.Color("#F4B860")).Bold(true)
-	case stringLine:
-		return style.Foreground(lipgloss.Color("#A8E6CF"))
-	case numberLine:
-		return style.Foreground(lipgloss.Color("#FFD166"))
-	case boolLine:
-		return style.Foreground(lipgloss.Color("#C792EA")).Bold(true)
-	case nullLine:
-		return style.Foreground(lipgloss.Color("#8B95A5")).Italic(true)
-	default:
-		return style
-	}
-}
-func panelColor(focus, colorEnabled bool) color.Color {
-	if !colorEnabled {
-		return nil
-	}
-	if focus && colorEnabled {
-		return lipgloss.Color("#55DDF0")
-	}
-	return lipgloss.Color("#666666")
+	return lipgloss.NewStyle().Width(width).Height(height).Border(lipgloss.RoundedBorder()).BorderForeground(t.border(m.focus == inspectorFocus)).Padding(0, 1).Render(strings.Join(rows, "\n"))
 }
 func padRunes(s string, n int) string {
 	r := utf8.RuneCountInString(s)
@@ -859,64 +799,6 @@ func runeSlice(s string, skip, take int) string {
 	}
 	return b.String()
 }
-func syntax(s string, color bool) string {
-	if !color {
-		return s
-	}
-	var out strings.Builder
-	for i := 0; i < len(s); {
-		if s[i] == '"' {
-			start := i
-			i++
-			for i < len(s) {
-				if s[i] == '\\' {
-					i += 2
-					continue
-				}
-				i++
-				if s[i-1] == '"' {
-					break
-				}
-			}
-			j := i
-			for j < len(s) && (s[j] == ' ' || s[j] == '\t') {
-				j++
-			}
-			c := "#A8E6CF"
-			if j < len(s) && s[j] == ':' {
-				c = "#55DDF0"
-			}
-			out.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color(c)).Render(s[start:min(i, len(s))]))
-			continue
-		}
-		if strings.ContainsRune("-0123456789", rune(s[i])) {
-			start := i
-			i++
-			for i < len(s) && strings.ContainsRune("0123456789.eE+-", rune(s[i])) {
-				i++
-			}
-			out.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color("#FFD166")).Render(s[start:i]))
-			continue
-		}
-		if s[i] == 't' || s[i] == 'f' || s[i] == 'n' {
-			n := 4
-			if strings.HasPrefix(s[i:], "false") {
-				n = 5
-			}
-			out.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color("#C792EA")).Render(s[i:min(i+n, len(s))]))
-			i += n
-			continue
-		}
-		_, size := utf8.DecodeRuneInString(s[i:])
-		if size < 1 {
-			size = 1
-		}
-		out.WriteString(s[i : i+size])
-		i += size
-	}
-	return out.String()
-}
-
 func runTUI(path string, color bool) error {
 	file, err := os.Open(path)
 	if err != nil {
