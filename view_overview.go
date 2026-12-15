@@ -59,8 +59,10 @@ func fmtCount(n float64) string {
 		return fmt.Sprintf("%.0f", n)
 	case n < 1_000_000:
 		return fmt.Sprintf("%.1fk", n/1000)
+	case n < 1_000_000_000:
+		return fmt.Sprintf("%.1fM", n/1_000_000)
 	}
-	return fmt.Sprintf("%.1fM", n/1_000_000)
+	return fmt.Sprintf("%.1fB", n/1_000_000_000)
 }
 
 func (m *model) rowMetrics(i int) metrics {
@@ -99,9 +101,6 @@ func (m *model) statsStrip(r rect) string {
 	if model := a.topModel(); model != "" {
 		parts = append(parts, t.dim.Render("model ")+t.text.Render(model))
 	}
-	if !a.done && len(m.entries) > 0 {
-		parts = append(parts, t.dim.Render(fmt.Sprintf("scanning %d%%", a.scanned*100/len(m.entries))))
-	}
 	if len(parts) == 0 {
 		parts = append(parts, t.dim.Render("no status, latency or token fields found"))
 	}
@@ -109,7 +108,18 @@ func (m *model) statsStrip(r rect) string {
 	if m.leftQuery != "" {
 		title = fmt.Sprintf("%d of %d records match /%s", len(m.visible), len(m.entries), m.leftQuery)
 	}
-	return panel(t, r, false, title, "", strings.Join(parts, t.faint.Render("   │   ")))
+	if !a.done && len(m.entries) > 0 {
+		title += fmt.Sprintf(" · scanning %d%%", a.scanned*100/len(m.entries))
+	}
+	line := parts[0]
+	for _, part := range parts[1:] {
+		next := line + t.faint.Render("   │   ") + part
+		if lipgloss.Width(next) > r.innerW() {
+			break
+		}
+		line = next
+	}
+	return panel(t, r, false, title, "", line)
 }
 
 const barWidth = 10
