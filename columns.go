@@ -55,8 +55,6 @@ func cand(path string, decode func(json.RawMessage) (cell, bool)) candidate {
 	return candidate{strings.Split(path, "."), decode}
 }
 
-// candidates lists, per column and in priority order, the fields jcat
-// recognises.
 var candidates = [numColumns][]candidate{
 	statusCol:    {cand("status", wordStatus), cand("level", wordStatus), cand("severity", wordStatus), cand("ok", boolStatus), cand("success", boolStatus), cand("error", presenceStatus)},
 	titleCol:     {cand("task", scalarText), cand("title", scalarText), cand("name", scalarText), cand("event", scalarText), cand("message", scalarText), cand("summary", scalarText)},

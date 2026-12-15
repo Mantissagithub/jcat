@@ -124,7 +124,6 @@ func (m *model) statsStrip(r rect) string {
 
 const barWidth = 10
 
-// latencyBar draws frac of w cells in eighth blocks over a faint rule.
 func latencyBar(t *theme, style lipgloss.Style, frac float64, w int) []span {
 	eighths := int(math.Round(max(0, min(1, frac)) * float64(w*8)))
 	var full strings.Builder
@@ -190,6 +189,7 @@ func (m *model) recordTable(r rect) string {
 			if row.latencyMS >= 0 && row.status != unscanned {
 				style := t.dim
 				switch {
+				// A p95 over a handful of records would flag noise as slow.
 				case m.agg.latency.n >= 10 && row.latencyMS >= p95:
 					style = t.slow
 				case on:
@@ -325,7 +325,6 @@ func (m *model) conversationPreview(width, room int) []string {
 
 var markdownMarks = strings.NewReplacer("**", "", "__", "", "`", "")
 
-// messagePreview flattens a message to one line for previews.
 func messagePreview(text string) string {
 	var parts []string
 	for _, line := range strings.Split(markdownMarks.Replace(text), "\n") {
