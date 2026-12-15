@@ -54,7 +54,7 @@ func TestInspectorRendersMarkdownAndXMLFields(t *testing.T) {
 			t.Fatalf("wrapped style changed visible text: %q vs %q", row.styled, row.value)
 		}
 	}
-	m.rawMode = true
+	m.screen = rawScreen
 	m.loadSelected()
 	if !strings.Contains(m.cachedLines[1].value, `# Report\n\n**Searchable**`) {
 		t.Fatalf("raw view did not preserve Markdown: %#v", m.cachedLines)

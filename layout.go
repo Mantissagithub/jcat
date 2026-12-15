@@ -1,0 +1,74 @@
+package main
+
+import (
+	"strings"
+
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+)
+
+// rect is a panel's outer size, border included.
+type rect struct{ w, h int }
+
+func (r rect) innerW() int { return max(1, r.w-4) }
+func (r rect) rows() int   { return max(1, r.h-2) }
+
+type layout struct {
+	width    int
+	tooSmall bool
+
+	list, inspector rect
+}
+
+// computeLayout is the only place that turns a terminal size into panel
+// sizes; wrapping, paging and drawing all read the same rects.
+func computeLayout(width, height int, s screen) layout {
+	l := layout{width: width, tooSmall: width < 50 || height < 10}
+	body := height - 2
+	list := width * 35 / 100
+	l.list = rect{list, body}
+	l.inspector = rect{width - list, body}
+	return l
+}
+
+func (m *model) layout() layout { return computeLayout(m.width, m.height, m.screen) }
+
+// The first row inside each fields/raw panel is its title.
+func (m *model) listRows() int      { return max(1, m.layout().list.rows()-1) }
+func (m *model) inspectorRows() int { return max(1, m.layout().inspector.rows()-1) }
+
+// panel draws a rounded box of exactly r, clipping body rows to fit. A title
+// is set into the top border.
+func panel(t *theme, r rect, focused bool, title, rtitle, body string) string {
+	inner := r.innerW()
+	lines := strings.Split(body, "\n")
+	if len(lines) > r.rows() {
+		lines = lines[:r.rows()]
+	}
+	for i, line := range lines {
+		lines[i] = ansi.Truncate(line, inner, "")
+	}
+	style := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(t.border(focused)).Padding(0, 1).Width(r.w)
+	if title == "" && rtitle == "" {
+		return style.Height(r.h).Render(strings.Join(lines, "\n"))
+	}
+	edge := t.fg(lipgloss.NewStyle(), faintSlot)
+	head := t.fg(lipgloss.NewStyle(), subSlot)
+	if focused {
+		edge = t.fg(edge, accSlot)
+		head = t.fg(head.Bold(true), accSlot)
+	}
+	title = ansi.Truncate(title, max(0, r.w-6), "…")
+	rtitle = ansi.Truncate(rtitle, max(0, r.w-10-lipgloss.Width(title)), "…")
+	fill := r.w - 5 - lipgloss.Width(title) - lipgloss.Width(rtitle)
+	if rtitle != "" {
+		fill -= 3
+	}
+	top := edge.Render("╭─ ") + head.Render(title) + edge.Render(" "+strings.Repeat("─", max(0, fill)))
+	if rtitle != "" {
+		top += " " + t.fg(lipgloss.NewStyle(), dimSlot).Render(rtitle) + edge.Render(" ─")
+	}
+	top += edge.Render("╮")
+	rest := style.Border(lipgloss.RoundedBorder(), false, true, true, true).Height(r.h - 1).Render(strings.Join(lines, "\n"))
+	return top + "\n" + rest
+}

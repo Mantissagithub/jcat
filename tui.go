@@ -61,9 +61,8 @@ type model struct {
 	helpScroll                  int
 	width, height               int
 	inspectorScroll, horizontal int
-	inspectorRows, listRows     int
 	cachedWidth                 int
-	rawMode                     bool
+	screen                      screen
 	cachedRaw                   bool
 	cachedEntry                 int
 	cachedLines                 []displayLine
@@ -181,11 +180,12 @@ func truncateRunes(s string, n int) string {
 	return b.String()
 }
 func (m *model) cacheVisiblePreviews() {
-	first := m.selected - (m.listRows - 1)
+	rows := m.listRows()
+	first := m.selected - (rows - 1)
 	if first < 0 {
 		first = 0
 	}
-	end := first + m.listRows
+	end := first + rows
 	if end > len(m.visible) {
 		end = len(m.visible)
 	}
@@ -215,12 +215,13 @@ func (m *model) loadSelected() {
 		m.matches = nil
 		return
 	}
-	width := max(18, m.width*65/100-10)
-	if idx == m.cachedEntry && width == m.cachedWidth && m.rawMode == m.cachedRaw {
+	width := m.layout().inspector.innerW()
+	raw := m.screen == rawScreen
+	if idx == m.cachedEntry && width == m.cachedWidth && raw == m.cachedRaw {
 		return
 	}
 	message, offset := -1, 0
-	if idx == m.cachedEntry && m.rawMode == m.cachedRaw {
+	if idx == m.cachedEntry && raw == m.cachedRaw {
 		message = m.currentMessage()
 		if message >= 0 {
 			offset = m.inspectorScroll - m.messages[message].row
@@ -228,15 +229,15 @@ func (m *model) loadSelected() {
 	}
 	e := m.entries[idx]
 	m.cachedLines = nil
-	raw := make([]byte, e.length)
-	if _, err := m.file.ReadAt(raw, e.offset); err != nil {
+	data := make([]byte, e.length)
+	if _, err := m.file.ReadAt(data, e.offset); err != nil {
 		m.cachedError = "Read error: " + err.Error()
 		m.cachedLines = nil
 	} else {
-		raw = bytes.TrimRight(raw, "\r\n")
-		if m.rawMode {
+		data = bytes.TrimRight(data, "\r\n")
+		if raw {
 			var pretty bytes.Buffer
-			if err := jsonIndent(&pretty, raw); err != nil {
+			if err := jsonIndent(&pretty, data); err != nil {
 				m.cachedError = fmt.Sprintf("Invalid JSON at physical line %d: %v", e.sourceLine, err)
 				m.cachedLines = nil
 			} else {
@@ -245,7 +246,7 @@ func (m *model) loadSelected() {
 					m.cachedLines = append(m.cachedLines, displayLine{value: line, kind: rawLine})
 				}
 			}
-		} else if lines, err := displayFields(raw, width); err != nil {
+		} else if lines, err := displayFields(data, width); err != nil {
 			m.cachedError = fmt.Sprintf("Invalid JSON at physical line %d: %v", e.sourceLine, err)
 			m.cachedLines = nil
 		} else {
@@ -255,7 +256,7 @@ func (m *model) loadSelected() {
 	}
 	m.cachedEntry = idx
 	m.cachedWidth = width
-	m.cachedRaw = m.rawMode
+	m.cachedRaw = raw
 	m.messages = m.messages[:0]
 	for row, line := range m.cachedLines {
 		if line.messageRole != "" {
@@ -393,7 +394,7 @@ func (m *model) startSearch(target searchTarget) tea.Cmd {
 	scope := "fields"
 	if target == listSearch {
 		scope = "records"
-	} else if m.rawMode {
+	} else if m.screen == rawScreen {
 		scope = "raw JSON"
 	}
 	input := huh.NewInput().Title("Search " + scope).Description("Literal text · Enter apply · Esc cancel").Value(&m.promptValue)
@@ -445,8 +446,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-		m.listRows = max(1, m.height-4)
-		m.inspectorRows = max(1, m.height-4)
 		if m.promptForm != nil {
 			m.promptForm.WithWidth(min(72, max(20, m.width-12))).WithHeight(8)
 			cmd := m.updateSearchForm(msg)
@@ -518,7 +517,11 @@ func (m *model) key(key string) {
 			m.focus = listFocus
 		}
 	case "r":
-		m.rawMode = !m.rawMode
+		if m.screen == rawScreen {
+			m.screen = fieldsScreen
+		} else {
+			m.screen = rawScreen
+		}
 		m.cachedEntry = -1
 		m.loadSelected()
 	case "esc":
@@ -572,15 +575,15 @@ func (m *model) key(key string) {
 		}
 	case "pgdown":
 		if m.focus == listFocus {
-			m.move(m.listRows)
+			m.move(m.listRows())
 		} else {
-			m.inspectorScroll += m.inspectorRows
+			m.inspectorScroll += m.inspectorRows()
 		}
 	case "pgup":
 		if m.focus == listFocus {
-			m.move(-m.listRows)
+			m.move(-m.listRows())
 		} else {
-			m.inspectorScroll = max(0, m.inspectorScroll-m.inspectorRows)
+			m.inspectorScroll = max(0, m.inspectorScroll-m.inspectorRows())
 		}
 	case "n":
 		m.jumpMatch(true)
@@ -608,34 +611,27 @@ func (m *model) clampInspector() {
 	m.inspectorScroll = max(0, min(m.inspectorScroll, m.lastInspectorRow()))
 }
 func (m *model) lastInspectorRow() int {
-	last := len(m.cachedLines) - m.inspectorRows
+	last := len(m.cachedLines) - m.inspectorRows()
 	if len(m.messages) > 0 {
 		last = max(last, m.messages[len(m.messages)-1].row)
 	}
 	return max(0, last)
 }
 func (m *model) View() tea.View {
-	if m.width < 50 || m.height < 10 {
+	l := m.layout()
+	if l.tooSmall {
 		return tea.View{Content: "Resize terminal to at least 50 columns × 10 rows (q quits).", AltScreen: true}
 	}
-	if m.listRows == 0 {
-		m.listRows = max(1, m.height-4)
-	}
-	if m.inspectorRows == 0 {
-		m.inspectorRows = max(1, m.height-4)
-	}
 	m.cacheVisiblePreviews()
-	leftWidth := m.width * 35 / 100
-	rightWidth := m.width - leftWidth
 	bodyHeight := m.height - 2
-	left := m.leftPanel(leftWidth, bodyHeight)
-	right := m.rightPanel(rightWidth, bodyHeight)
+	left := m.leftPanel(l.list.w, l.list.h)
+	right := m.rightPanel(l.inspector.w, l.inspector.h)
 	mode := "FIELDS"
-	if m.rawMode {
+	if m.screen == rawScreen {
 		mode = "RAW JSON"
 	}
 	t := m.th()
-	header := t.title.Render(" jcat  "+m.path) + "  " + t.badge.Render(mode)
+	header := ansi.Truncate(t.title.Render(" jcat  "+m.path)+"  "+t.badge.Render(mode), l.width, "")
 	panes := lipgloss.JoinHorizontal(lipgloss.Top, left, right)
 	messageKeys := ""
 	if len(m.messages) > 0 {
@@ -645,6 +641,7 @@ func (m *model) View() tea.View {
 	if m.help {
 		footer = " Help: j/k or PgUp/PgDn scroll · q quit · Esc close"
 	}
+	footer = ansi.Truncate(footer, l.width, "")
 	content := header + "\n" + panes + "\n" + footer
 	if m.promptForm != nil {
 		panelWidth := min(76, max(24, m.width-4))
@@ -652,16 +649,16 @@ func (m *model) View() tea.View {
 		if !m.color {
 			formView = ansi.Strip(formView)
 		}
-		panel := lipgloss.NewStyle().Width(panelWidth).Border(lipgloss.RoundedBorder()).BorderForeground(t.border(true)).Padding(0, 1).Render(formView)
-		content = lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, panel)
+		box := panel(t, rect{panelWidth, lipgloss.Height(formView) + 2}, true, "", "", formView)
+		content = lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box)
 	}
 	if m.help {
 		help := "KEYS\n  Tab             Switch panels\n  j/k, ↑/↓        Select record or scroll inspector\n  PageUp/PageDown, Home/End\n  /               Search focused panel with Huh input\n  Enter           Apply search; Esc cancels prompt\n  Esc             Clear the active search\n  n/N             Next/previous matching inspector row\n  [ / ]           Previous/next trace message in Fields\n  h/l or ←/→     Scroll horizontally in raw mode\n  r               Toggle Fields / Raw JSON\n  q / Ctrl-C      Quit\n\nSEARCH MANUAL\n  Case-insensitive literal substring, not regex or JSON field query.\n  Records searches full raw JSONL records. Fields searches displayed keys and values.\n  Raw JSON searches the selected pretty-printed record.\n  Enter applies; Esc cancels or clears. No-results can be cleared with Esc."
 		hlines := strings.Split(help, "\n")
 		from := min(m.helpScroll, len(hlines))
 		to := min(from+max(1, bodyHeight-2), len(hlines))
-		panel := lipgloss.NewStyle().Width(m.width-8).Height(bodyHeight).Border(lipgloss.RoundedBorder()).BorderForeground(t.border(true)).Padding(0, 1).Render(strings.Join(hlines[from:to], "\n"))
-		content = header + "\n" + panel + "\n" + footer
+		box := panel(t, rect{m.width - 8, bodyHeight}, true, "", "", strings.Join(hlines[from:to], "\n"))
+		content = header + "\n" + box + "\n" + footer
 	}
 	v := tea.View{Content: content, AltScreen: true}
 	return v
@@ -690,7 +687,7 @@ func (m *model) leftPanel(width, height int) string {
 			rows = append(rows, line)
 		}
 	}
-	return lipgloss.NewStyle().Width(width).Height(height).Border(lipgloss.RoundedBorder()).BorderForeground(m.th().border(m.focus == listFocus)).Padding(0, 1).Render(strings.Join(rows, "\n"))
+	return panel(m.th(), rect{width, height}, m.focus == listFocus, "", "", strings.Join(rows, "\n"))
 }
 func (m *model) rightPanel(width, height int) string {
 	t := m.th()
@@ -698,12 +695,12 @@ func (m *model) rightPanel(width, height int) string {
 	rows := make([]string, 0, max(1, height-2))
 	idx, ok := m.selectedEntry()
 	title := "Fields · no records"
-	if m.rawMode {
+	if m.screen == rawScreen {
 		title = "Raw JSON · no records"
 	}
 	if ok {
 		mode := "Fields"
-		if m.rawMode {
+		if m.screen == rawScreen {
 			mode = "Raw JSON"
 		}
 		title = fmt.Sprintf("%s · record %d · source line %d", mode, idx+1, m.entries[idx].sourceLine)
@@ -753,7 +750,7 @@ func (m *model) rightPanel(width, height int) string {
 				line = syntax(line, t)
 			}
 			prefix := ""
-			if m.rawMode {
+			if m.screen == rawScreen {
 				prefix = fmt.Sprintf("%4d │ ", i+1)
 			}
 			styled := prefix + line
@@ -770,7 +767,7 @@ func (m *model) rightPanel(width, height int) string {
 			rows = append(rows, styled)
 		}
 	}
-	return lipgloss.NewStyle().Width(width).Height(height).Border(lipgloss.RoundedBorder()).BorderForeground(t.border(m.focus == inspectorFocus)).Padding(0, 1).Render(strings.Join(rows, "\n"))
+	return panel(t, rect{width, height}, m.focus == inspectorFocus, "", "", strings.Join(rows, "\n"))
 }
 func padRunes(s string, n int) string {
 	r := utf8.RuneCountInString(s)
@@ -809,7 +806,7 @@ func runTUI(path string, color bool) error {
 		file.Close()
 		return fmt.Errorf("%s: %w", path, err)
 	}
-	m := &model{path: filepath.Base(path), file: file, entries: entries, selected: 0, focus: listFocus, cachedEntry: -1, listRows: 18, inspectorRows: 18, previews: make(map[int]string), color: color}
+	m := &model{path: filepath.Base(path), file: file, entries: entries, selected: 0, focus: listFocus, cachedEntry: -1, previews: make(map[int]string), color: color}
 	m.visible = make([]int, len(entries))
 	for i := range entries {
 		m.visible[i] = i

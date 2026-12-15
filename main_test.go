@@ -81,7 +81,7 @@ func TestInspectorJumpsBetweenTraceMessages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &model{file: file, entries: entries, visible: []int{0, 1}, cachedEntry: -1, width: 120, inspectorRows: 20, previews: map[int]string{}}
+	m := &model{file: file, entries: entries, visible: []int{0, 1}, cachedEntry: -1, width: 120, height: 24, previews: map[int]string{}}
 	m.loadSelected()
 	if len(m.messages) != 2 {
 		t.Fatalf("expected two trace messages, got %v", m.messages)
@@ -112,7 +112,7 @@ func TestInspectorJumpsBetweenTraceMessages(t *testing.T) {
 	}
 	m.key("r")
 	m.key("]")
-	if !m.rawMode || len(m.messages) != 0 {
+	if m.screen != rawScreen || len(m.messages) != 0 {
 		t.Fatal("message jumps should only appear in Fields view")
 	}
 	m.key("r")
@@ -145,7 +145,7 @@ func TestIndexSummarySearchAndLongLineInspector(t *testing.T) {
 	if got := summary([]byte(raw)); !strings.HasPrefix(got, "large_payload · warn") {
 		t.Fatalf("summary priority wrong: %s", got)
 	}
-	m := &model{path: "records.jsonl", file: file, entries: entries, visible: []int{0}, selected: 0, focus: inspectorFocus, listRows: 10, inspectorRows: 18, cachedEntry: -1, previews: map[int]string{}, width: 120, height: 32, color: false}
+	m := &model{path: "records.jsonl", file: file, entries: entries, visible: []int{0}, selected: 0, focus: inspectorFocus, cachedEntry: -1, previews: map[int]string{}, width: 120, height: 32, color: false}
 	m.loadSelected()
 	m.rightQuery = "ENDMARK"
 	m.rebuildMatches()
@@ -327,7 +327,7 @@ func TestInteractiveSearchPromptAcceptsQAndClearsNoResults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &model{path: "data.jsonl", file: f, entries: entries, visible: []int{0}, selected: 0, focus: listFocus, listRows: 10, inspectorRows: 10, cachedEntry: -1, previews: map[int]string{}, width: 100, height: 30}
+	m := &model{path: "data.jsonl", file: f, entries: entries, visible: []int{0}, selected: 0, focus: listFocus, cachedEntry: -1, previews: map[int]string{}, width: 100, height: 30}
 	m.startSearch(listSearch)
 	m.Update(tea.KeyPressMsg(tea.Key{Code: 'q', Text: "q"}))
 	if m.done || m.promptValue != "q" {
@@ -396,7 +396,7 @@ func TestNoColorViewDoesNotUseColorAttributes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &model{path: "empty.jsonl", file: f, entries: entries, visible: []int{}, selected: 0, focus: listFocus, width: 120, height: 32, listRows: 26, inspectorRows: 26, previews: map[int]string{}, color: false}
+	m := &model{path: "empty.jsonl", file: f, entries: entries, visible: []int{}, selected: 0, focus: listFocus, width: 120, height: 32, previews: map[int]string{}, color: false}
 	view := m.View().Content
 	if strings.Contains(view, "\x1b[38;") || strings.Contains(view, "\x1b[48;") {
 		t.Fatal("color attributes emitted with colors disabled")
