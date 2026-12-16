@@ -222,10 +222,13 @@ fn load_record(
 }
 
 fn display_fields(value: &serde_json::Value, width: usize) -> Vec<DisplayLine> {
-    let mut lines = Vec::new();
-    let mut sequence = 0usize;
+    let mut walk = FieldWalk {
+        lines: Vec::new(),
+        width: width.max(18),
+        sequence: 0,
+    };
     match value {
-        serde_json::Value::Object(object) if object.is_empty() => lines.push(DisplayLine {
+        serde_json::Value::Object(object) if object.is_empty() => walk.lines.push(DisplayLine {
             depth: 0,
             label: String::new(),
             label_width: 0,
@@ -238,267 +241,241 @@ fn display_fields(value: &serde_json::Value, width: usize) -> Vec<DisplayLine> {
             end: 0,
             message_role: None,
         }),
-        serde_json::Value::Object(object) => append_object(
-            &mut lines,
-            object,
-            0,
-            width.max(18),
-            &mut sequence,
-            FieldPath::Record,
-        ),
-        _ => append_value(
-            &mut lines,
-            "Value",
-            value,
-            0,
-            8,
-            width.max(18),
-            &mut sequence,
-            FieldPath::Other,
-        ),
+        serde_json::Value::Object(object) => walk.object(object, 0, FieldPath::Record),
+        _ => walk.value(("Value", 8), value, 0, FieldPath::Other),
     }
-    lines
+    walk.lines
 }
 
-fn append_object(
-    lines: &mut Vec<DisplayLine>,
-    object: &serde_json::Map<String, serde_json::Value>,
-    depth: usize,
+struct FieldWalk {
+    lines: Vec<DisplayLine>,
     width: usize,
-    sequence: &mut usize,
-    path: FieldPath,
-) {
-    let label_width = object
-        .keys()
-        .map(|key| UnicodeWidthStr::width(safe_text(key).as_str()))
-        .max()
-        .unwrap_or(0)
-        .min((width / 2).max(12));
-    for (key, value) in object {
-        let label = safe_text(key);
-        if UnicodeWidthStr::width(label.as_str()) > label_width {
-            let shared: Arc<str> = Arc::from(label.as_str());
-            for (segment, start, end) in wrap_segments(&label, label_width) {
-                *sequence += 1;
+    sequence: usize,
+}
+
+impl FieldWalk {
+    fn object(
+        &mut self,
+        object: &serde_json::Map<String, serde_json::Value>,
+        depth: usize,
+        path: FieldPath,
+    ) {
+        let label_width = object
+            .keys()
+            .map(|key| UnicodeWidthStr::width(safe_text(key).as_str()))
+            .max()
+            .unwrap_or(0)
+            .min((self.width / 2).max(12));
+        for (key, value) in object {
+            let label = safe_text(key);
+            if UnicodeWidthStr::width(label.as_str()) > label_width {
+                let shared: Arc<str> = Arc::from(label.as_str());
+                for (segment, start, end) in wrap_segments(&label, label_width) {
+                    self.sequence += 1;
+                    self.lines.push(DisplayLine {
+                        depth,
+                        label_width: UnicodeWidthStr::width(segment.as_str()),
+                        label: segment,
+                        value: String::new(),
+                        styled: Vec::new(),
+                        kind: ValueKind::Key,
+                        search_text: Arc::clone(&shared),
+                        source_id: self.sequence,
+                        start,
+                        end,
+                        message_role: None,
+                    });
+                }
+                self.value(("", 0), value, depth, path.field(key));
+            } else {
+                self.value((&label, label_width), value, depth, path.field(key));
+            }
+        }
+    }
+
+    fn value(
+        &mut self,
+        (label, label_width): (&str, usize),
+        value: &serde_json::Value,
+        depth: usize,
+        path: FieldPath,
+    ) {
+        self.sequence += 1;
+        let source_id = self.sequence;
+        let value_width = self
+            .width
+            .saturating_sub(depth * 2 + label_width + 4)
+            .max(12);
+        let lines = &mut self.lines;
+        let mut push =
+            |value: String, kind: ValueKind, search_text: String, start: usize, end: usize| {
                 lines.push(DisplayLine {
                     depth,
-                    label_width: UnicodeWidthStr::width(segment.as_str()),
-                    label: segment,
-                    value: String::new(),
+                    label: label.to_owned(),
+                    label_width,
+                    value,
                     styled: Vec::new(),
-                    kind: ValueKind::Key,
-                    search_text: Arc::clone(&shared),
-                    source_id: *sequence,
+                    kind,
+                    search_text: Arc::from(search_text),
+                    source_id,
                     start,
                     end,
                     message_role: None,
                 });
+            };
+        match value {
+            serde_json::Value::Object(object) => {
+                if object.is_empty() {
+                    push(
+                        "Empty object".into(),
+                        ValueKind::Section,
+                        format!("{label} Empty object"),
+                        0,
+                        0,
+                    );
+                } else {
+                    let summary = format!("Object · {} fields", object.len());
+                    push(
+                        summary.clone(),
+                        ValueKind::Section,
+                        format!("{label} {summary}"),
+                        0,
+                        0,
+                    );
+                    if matches!(path, FieldPath::Message)
+                        && let Some(role) = object.get("role").and_then(serde_json::Value::as_str)
+                    {
+                        let role = safe_text(role)
+                            .split_whitespace()
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        if !role.is_empty() {
+                            self.lines.last_mut().unwrap().message_role = Some(role);
+                        }
+                    }
+                    self.object(object, depth + 1, path);
+                }
             }
-            append_value(lines, "", value, depth, 0, width, sequence, path.field(key));
-        } else {
-            append_value(
-                lines,
-                &label,
-                value,
+            serde_json::Value::Array(items) => {
+                if items.is_empty() {
+                    push(
+                        "Empty array".into(),
+                        ValueKind::Section,
+                        format!("{label} Empty array"),
+                        0,
+                        0,
+                    );
+                } else {
+                    let summary = format!("Array · {} items", items.len());
+                    push(
+                        summary.clone(),
+                        ValueKind::Section,
+                        format!("{label} {summary}"),
+                        0,
+                        0,
+                    );
+                    let item_width = items.len().to_string().len().max(2);
+                    for (index, item) in items.iter().enumerate() {
+                        self.value(
+                            (&format!("{:0item_width$}", index + 1), item_width),
+                            item,
+                            depth + 1,
+                            path.item(),
+                        );
+                    }
+                }
+            }
+            serde_json::Value::String(text) => {
+                if text.is_empty() {
+                    push(
+                        "Empty string".into(),
+                        ValueKind::String,
+                        format!("{label} Empty string"),
+                        0,
+                        0,
+                    );
+                } else if let Some(rendered) = crate::documents::render_field(text) {
+                    append_rendered_field(
+                        &mut self.lines,
+                        (label, label_width),
+                        depth,
+                        (value_width, source_id),
+                        rendered,
+                    );
+                } else {
+                    self.wrapped(
+                        (label, label_width),
+                        depth,
+                        source_id,
+                        &safe_text(text),
+                        ValueKind::String,
+                    );
+                }
+            }
+            serde_json::Value::Number(number) => self.wrapped(
+                (label, label_width),
                 depth,
-                label_width,
-                width,
-                sequence,
-                path.field(key),
-            );
+                source_id,
+                &number.to_string(),
+                ValueKind::Number,
+            ),
+            serde_json::Value::Bool(boolean) => push(
+                boolean.to_string(),
+                ValueKind::Boolean,
+                format!("{label} {boolean}"),
+                0,
+                0,
+            ),
+            serde_json::Value::Null => push(
+                "Null".into(),
+                ValueKind::Null,
+                format!("{label} Null"),
+                0,
+                0,
+            ),
         }
     }
-}
 
-fn append_value(
-    lines: &mut Vec<DisplayLine>,
-    label: &str,
-    value: &serde_json::Value,
-    depth: usize,
-    label_width: usize,
-    width: usize,
-    sequence: &mut usize,
-    path: FieldPath,
-) {
-    *sequence += 1;
-    let source_id = *sequence;
-    let value_width = width.saturating_sub(depth * 2 + label_width + 4).max(12);
-    let mut push =
-        |value: String, kind: ValueKind, search_text: String, start: usize, end: usize| {
-            lines.push(DisplayLine {
+    fn wrapped(
+        &mut self,
+        (label, label_width): (&str, usize),
+        depth: usize,
+        source_id: usize,
+        text: &str,
+        kind: ValueKind,
+    ) {
+        let value_width = self
+            .width
+            .saturating_sub(depth * 2 + label_width + 4)
+            .max(12);
+        let shared: Arc<str> = Arc::from(text);
+        for (i, (segment, start, end)) in wrap_segments(text, value_width).into_iter().enumerate() {
+            self.lines.push(DisplayLine {
                 depth,
-                label: label.to_owned(),
+                label: if i == 0 {
+                    label.to_owned()
+                } else {
+                    String::new()
+                },
                 label_width,
-                value,
+                value: segment,
                 styled: Vec::new(),
                 kind,
-                search_text: Arc::from(search_text),
+                search_text: Arc::clone(&shared),
                 source_id,
                 start,
                 end,
                 message_role: None,
             });
-        };
-    match value {
-        serde_json::Value::Object(object) => {
-            if object.is_empty() {
-                push(
-                    "Empty object".into(),
-                    ValueKind::Section,
-                    format!("{label} Empty object"),
-                    0,
-                    0,
-                );
-            } else {
-                let summary = format!("Object · {} fields", object.len());
-                push(
-                    summary.clone(),
-                    ValueKind::Section,
-                    format!("{label} {summary}"),
-                    0,
-                    0,
-                );
-                if matches!(path, FieldPath::Message)
-                    && let Some(role) = object.get("role").and_then(serde_json::Value::as_str)
-                {
-                    let role = safe_text(role)
-                        .split_whitespace()
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    if !role.is_empty() {
-                        lines.last_mut().unwrap().message_role = Some(role);
-                    }
-                }
-                append_object(lines, object, depth + 1, width, sequence, path);
-            }
         }
-        serde_json::Value::Array(items) => {
-            if items.is_empty() {
-                push(
-                    "Empty array".into(),
-                    ValueKind::Section,
-                    format!("{label} Empty array"),
-                    0,
-                    0,
-                );
-            } else {
-                let summary = format!("Array · {} items", items.len());
-                push(
-                    summary.clone(),
-                    ValueKind::Section,
-                    format!("{label} {summary}"),
-                    0,
-                    0,
-                );
-                let item_width = items.len().to_string().len().max(2);
-                for (index, item) in items.iter().enumerate() {
-                    append_value(
-                        lines,
-                        &format!("{:0item_width$}", index + 1),
-                        item,
-                        depth + 1,
-                        item_width,
-                        width,
-                        sequence,
-                        path.item(),
-                    );
-                }
-            }
-        }
-        serde_json::Value::String(text) => {
-            if text.is_empty() {
-                push(
-                    "Empty string".into(),
-                    ValueKind::String,
-                    format!("{label} Empty string"),
-                    0,
-                    0,
-                );
-            } else if let Some(rendered) = crate::documents::render_field(text) {
-                append_rendered_field(
-                    lines,
-                    label,
-                    depth,
-                    label_width,
-                    value_width,
-                    source_id,
-                    rendered,
-                );
-            } else {
-                let safe = safe_text(text);
-                let shared: Arc<str> = Arc::from(safe.as_str());
-                let mut first = true;
-                for (segment, start, end) in wrap_segments(&safe, value_width) {
-                    lines.push(DisplayLine {
-                        depth,
-                        label: if first {
-                            label.to_owned()
-                        } else {
-                            String::new()
-                        },
-                        label_width,
-                        value: segment,
-                        styled: Vec::new(),
-                        kind: ValueKind::String,
-                        search_text: Arc::clone(&shared),
-                        source_id,
-                        start,
-                        end,
-                        message_role: None,
-                    });
-                    first = false;
-                }
-            }
-        }
-        serde_json::Value::Number(number) => {
-            let number = number.to_string();
-            let shared: Arc<str> = Arc::from(number.as_str());
-            let mut first = true;
-            for (segment, start, end) in wrap_segments(&number, value_width) {
-                lines.push(DisplayLine {
-                    depth,
-                    label: if first {
-                        label.to_owned()
-                    } else {
-                        String::new()
-                    },
-                    label_width,
-                    value: segment,
-                    styled: Vec::new(),
-                    kind: ValueKind::Number,
-                    search_text: Arc::clone(&shared),
-                    source_id,
-                    start,
-                    end,
-                    message_role: None,
-                });
-                first = false;
-            }
-        }
-        serde_json::Value::Bool(boolean) => push(
-            boolean.to_string(),
-            ValueKind::Boolean,
-            format!("{label} {boolean}"),
-            0,
-            0,
-        ),
-        serde_json::Value::Null => push(
-            "Null".into(),
-            ValueKind::Null,
-            format!("{label} Null"),
-            0,
-            0,
-        ),
     }
 }
 
 fn append_rendered_field(
     lines: &mut Vec<DisplayLine>,
-    mut label: &str,
+    (mut label, label_width): (&str, usize),
     depth: usize,
-    label_width: usize,
-    width: usize,
-    source_id: usize,
+    (width, source_id): (usize, usize),
     rendered: Text<'static>,
 ) {
     let plain: Vec<String> = rendered.lines.iter().map(ToString::to_string).collect();
