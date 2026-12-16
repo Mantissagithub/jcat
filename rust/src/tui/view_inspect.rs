@@ -1,5 +1,5 @@
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{
     Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap,
@@ -7,16 +7,8 @@ use ratatui::widgets::{
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::fields::ValueKind;
+use super::theme::Theme;
 use super::{Focus, SearchTarget, State};
-
-const PALETTE_CYAN: Color = Color::Rgb(85, 221, 240);
-const PALETTE_TEXT: Color = Color::Rgb(168, 201, 204);
-const PALETTE_AMBER: Color = Color::Rgb(244, 184, 96);
-const PALETTE_LAVENDER: Color = Color::Rgb(199, 146, 234);
-const PALETTE_SLATE: Color = Color::Rgb(112, 135, 145);
-const PALETTE_BORDER: Color = Color::Rgb(66, 91, 98);
-const PALETTE_SELECTION: Color = Color::Rgb(37, 66, 72);
-const PALETTE_SEARCH: Color = Color::Rgb(83, 67, 42);
 
 fn centered(area: Rect, width: u16, height: u16) -> Rect {
     Rect {
@@ -43,8 +35,8 @@ fn slice_cells(text: &str, skip: usize, take: usize) -> String {
     result
 }
 
-fn json_line(line: &str, query: Option<&str>, color: bool) -> Line<'static> {
-    let style = Style::default().fg(Color::Gray);
+fn json_line(line: &str, query: Option<&str>, t: Theme) -> Line<'static> {
+    let style = Style::default();
     let mut spans = Vec::new();
     let mut chars = line.char_indices().peekable();
     let q = query.map(|q| q.to_lowercase());
@@ -68,11 +60,11 @@ fn json_line(line: &str, query: Option<&str>, color: bool) -> Line<'static> {
             }
             spans.push(Span::styled(
                 line[start..end].to_owned(),
-                Style::default().fg(if line[look..].starts_with(':') {
-                    Color::Cyan
+                if line[look..].starts_with(':') {
+                    t.json_key()
                 } else {
-                    Color::Green
-                }),
+                    t.json_string()
+                },
             ));
         } else if ch.is_ascii_digit() || ch == '-' {
             while let Some((i, c)) = chars.peek().copied() {
@@ -83,10 +75,7 @@ fn json_line(line: &str, query: Option<&str>, color: bool) -> Line<'static> {
                     break;
                 }
             }
-            spans.push(Span::styled(
-                line[start..end].to_owned(),
-                Style::default().fg(Color::Yellow),
-            ));
+            spans.push(Span::styled(line[start..end].to_owned(), t.json_number()));
         } else if ch.is_ascii_alphabetic() {
             while let Some((i, c)) = chars.peek().copied() {
                 if c.is_ascii_alphabetic() {
@@ -99,11 +88,11 @@ fn json_line(line: &str, query: Option<&str>, color: bool) -> Line<'static> {
             let word = &line[start..end];
             spans.push(Span::styled(
                 word.to_owned(),
-                Style::default().fg(if matches!(word, "true" | "false" | "null") {
-                    Color::Magenta
+                if matches!(word, "true" | "false" | "null") {
+                    t.json_literal()
                 } else {
-                    Color::Gray
-                }),
+                    style
+                },
             ));
         } else {
             spans.push(Span::styled(ch.to_string(), style));
@@ -112,21 +101,16 @@ fn json_line(line: &str, query: Option<&str>, color: bool) -> Line<'static> {
     let line_matches = q
         .as_ref()
         .is_some_and(|q| !q.is_empty() && line.to_lowercase().contains(q));
-    for span in &mut spans {
-        if line_matches {
-            span.style = if color {
-                span.style.bg(Color::DarkGray).add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().add_modifier(Modifier::REVERSED)
-            };
-        } else if !color {
-            span.style = Style::default();
+    if line_matches {
+        for span in &mut spans {
+            span.style = t.matched();
         }
     }
     Line::from(spans)
 }
 
 pub(super) fn draw(frame: &mut ratatui::Frame, state: &mut State) {
+    let t = Theme::new(state.color);
     let area = frame.area();
     if area.width < 50 || area.height < 10 {
         frame.render_widget(
@@ -150,27 +134,8 @@ pub(super) fn draw(frame: &mut ratatui::Frame, state: &mut State) {
     };
     frame.render_widget(
         Paragraph::new(Line::from(vec![
-            Span::styled(
-                format!(" jcat  {}  ", state.source),
-                if state.color {
-                    Style::default()
-                        .fg(PALETTE_CYAN)
-                        .add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default().add_modifier(Modifier::BOLD)
-                },
-            ),
-            Span::styled(
-                mode,
-                if state.color {
-                    Style::default()
-                        .fg(Color::Rgb(18, 30, 34))
-                        .bg(PALETTE_CYAN)
-                        .add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
-                },
-            ),
+            Span::styled(format!(" jcat  {}  ", state.source), t.label()),
+            Span::styled(mode, t.badge()),
         ])),
         chunks[0],
     );
@@ -189,15 +154,7 @@ pub(super) fn draw(frame: &mut ratatui::Frame, state: &mut State) {
     } else {
         format!("Records {}/{}", state.visible.len(), state.entries.len())
     };
-    let list_style = if state.color {
-        if state.focus == Focus::List {
-            Style::default().fg(PALETTE_CYAN)
-        } else {
-            Style::default().fg(PALETTE_BORDER)
-        }
-    } else {
-        Style::default()
-    };
+    let list_style = t.border(state.focus == Focus::List);
     let list_rows = panes[0].height.saturating_sub(2) as usize;
     state.list_rows = list_rows.max(1);
     state.inspector_rows = panes[1].height.saturating_sub(2) as usize;
@@ -222,15 +179,8 @@ pub(super) fn draw(frame: &mut ratatui::Frame, state: &mut State) {
                 .take(preview_width)
                 .collect::<String>();
             ListItem::new(Line::from(vec![
-                Span::styled(
-                    format!("#{} ", i + 1),
-                    if state.color {
-                        Style::default().fg(PALETTE_SLATE)
-                    } else {
-                        Style::default()
-                    },
-                ),
-                Span::raw(preview),
+                Span::styled(format!("#{} ", i + 1), t.dim()),
+                Span::styled(preview, t.text()),
             ]))
         })
         .collect::<Vec<_>>();
@@ -242,14 +192,7 @@ pub(super) fn draw(frame: &mut ratatui::Frame, state: &mut State) {
                 .border_type(BorderType::Rounded)
                 .border_style(list_style),
         )
-        .highlight_style(if state.color {
-            Style::default()
-                .bg(PALETTE_SELECTION)
-                .fg(PALETTE_TEXT)
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
-        })
+        .highlight_style(t.selected())
         .highlight_symbol("› ");
     let mut list_state = ListState::default();
     if !state.visible.is_empty() {
@@ -285,15 +228,7 @@ pub(super) fn draw(frame: &mut ratatui::Frame, state: &mut State) {
             )
         })
         .unwrap_or_else(|| format!("{mode} · no records"));
-    let border = if state.color {
-        if state.focus == Focus::Inspector {
-            Style::default().fg(PALETTE_CYAN)
-        } else {
-            Style::default().fg(PALETTE_BORDER)
-        }
-    } else {
-        Style::default()
-    };
+    let border = t.border(state.focus == Focus::Inspector);
     let content = if let Some(error) = &state.cached_error {
         Text::from(error.clone())
     } else if state.cached_lines.is_empty() {
@@ -315,22 +250,13 @@ pub(super) fn draw(frame: &mut ratatui::Frame, state: &mut State) {
                 .map(|(i, item)| {
                     let mut spans = Vec::new();
                     if item.kind == ValueKind::Raw {
-                        spans.push(Span::styled(
-                            format!("{:>4} │ ", i + 1),
-                            if state.color {
-                                Style::default().fg(PALETTE_SLATE)
-                            } else {
-                                Style::default()
-                            },
-                        ));
+                        spans.push(Span::styled(format!("{:>4} │ ", i + 1), t.dim()));
                         let visible = slice_cells(
                             &item.value,
                             state.inspector_horizontal,
                             panes[1].width.saturating_sub(8) as usize,
                         );
-                        spans.extend(
-                            json_line(&visible, state.right_query.as_deref(), state.color).spans,
-                        );
+                        spans.extend(json_line(&visible, state.right_query.as_deref(), t).spans);
                     } else {
                         let padding = item
                             .label_width
@@ -351,44 +277,15 @@ pub(super) fn draw(frame: &mut ratatui::Frame, state: &mut State) {
                         } else {
                             spans.push(Span::raw(" ".repeat(item.depth * 2)));
                             if !item.label.is_empty() {
-                                spans.push(Span::styled(
-                                    item.label.clone(),
-                                    if state.color {
-                                        Style::default()
-                                            .fg(PALETTE_CYAN)
-                                            .add_modifier(Modifier::BOLD)
-                                    } else {
-                                        Style::default().add_modifier(Modifier::BOLD)
-                                    },
-                                ));
+                                spans.push(Span::styled(item.label.clone(), t.label()));
                             }
                             if item.kind != ValueKind::Key {
                                 spans.push(Span::raw(" ".repeat(padding + 2)));
-                                let value_style = if state.color {
-                                    match item.kind {
-                                        ValueKind::Key => Style::default(),
-                                        ValueKind::Section => Style::default()
-                                            .fg(PALETTE_AMBER)
-                                            .add_modifier(Modifier::BOLD),
-                                        ValueKind::String => Style::default().fg(PALETTE_TEXT),
-                                        ValueKind::Number => Style::default().fg(PALETTE_AMBER),
-                                        ValueKind::Boolean => Style::default()
-                                            .fg(PALETTE_LAVENDER)
-                                            .add_modifier(Modifier::BOLD),
-                                        ValueKind::Null => Style::default()
-                                            .fg(PALETTE_SLATE)
-                                            .add_modifier(Modifier::ITALIC),
-                                        ValueKind::Raw => Style::default(),
-                                    }
-                                } else if item.kind == ValueKind::Section {
-                                    Style::default().add_modifier(Modifier::BOLD)
-                                } else {
-                                    Style::default()
-                                };
-                                if state.color && !item.styled.is_empty() {
+                                if t.colored() && !item.styled.is_empty() {
                                     spans.extend(item.styled.iter().cloned());
                                 } else {
-                                    spans.push(Span::styled(item.value.clone(), value_style));
+                                    spans
+                                        .push(Span::styled(item.value.clone(), t.value(item.kind)));
                                 }
                             }
                         }
@@ -399,11 +296,7 @@ pub(super) fn draw(frame: &mut ratatui::Frame, state: &mut State) {
                         .any(|(line_index, _)| *line_index == i)
                     {
                         for span in &mut spans {
-                            span.style = if state.color {
-                                span.style.bg(PALETTE_SEARCH).add_modifier(Modifier::BOLD)
-                            } else {
-                                Style::default().add_modifier(Modifier::REVERSED)
-                            };
+                            span.style = t.matched();
                         }
                     }
                     Line::from(spans)
@@ -446,14 +339,7 @@ pub(super) fn draw(frame: &mut ratatui::Frame, state: &mut State) {
                 .map_or(0, |_| state.search_lines.len())
         )
     };
-    frame.render_widget(
-        Paragraph::new(footer).style(if state.color {
-            Style::default().fg(PALETTE_CYAN)
-        } else {
-            Style::default()
-        }),
-        chunks[2],
-    );
+    frame.render_widget(Paragraph::new(footer).style(t.dim()), chunks[2]);
     if state.help {
         let rect = centered(
             area,
@@ -470,11 +356,7 @@ pub(super) fn draw(frame: &mut ratatui::Frame, state: &mut State) {
                         .title("Help / Search manual")
                         .borders(Borders::ALL)
                         .border_type(BorderType::Rounded)
-                        .border_style(if state.color {
-                            Style::default().fg(PALETTE_CYAN)
-                        } else {
-                            Style::default()
-                        }),
+                        .border_style(t.border(true)),
                 )
                 .wrap(Wrap { trim: false }),
             rect,

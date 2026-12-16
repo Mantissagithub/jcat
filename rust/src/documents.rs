@@ -3,7 +3,6 @@ use quick_xml::{Reader, events::Event};
 use ratatui::text::Text;
 use regex::Regex;
 use std::sync::LazyLock;
-use termimad::MadSkin;
 
 static MARKDOWN_SYNTAX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?m)^ {0,3}(#{1,6}[ \t]|`{3,}|~{3,}|>[ \t]|[-+*][ \t]|[0-9]+[.)][ \t])|\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\n]+\*|`[^`\n]+`|\[[^\]\n]+\]\(")
@@ -15,7 +14,9 @@ pub(crate) fn render_field(text: &str) -> Option<Text<'static>> {
         render_xml(text).ok()?
     } else if MARKDOWN_SYNTAX.is_match(text) {
         let normalized = crate::tui::safe_text(&text.replace("\r\n", "\n"));
-        MadSkin::default().text(&normalized, None).to_string()
+        crate::tui::theme::markdown_skin()
+            .text(&normalized, None)
+            .to_string()
     } else {
         return None;
     };
@@ -129,6 +130,7 @@ fn render_xml(text: &str) -> Result<String, String> {
         containers[i].has_text |= containers[containers[i].parent].has_text;
     }
 
+    let markup = crate::tui::theme::xml_markup_sgr();
     let mut output = String::new();
     for piece in pieces {
         let parent = &containers[piece.parent];
@@ -143,8 +145,8 @@ fn render_xml(text: &str) -> Result<String, String> {
         }
         let text = crate::tui::safe_text(piece.text);
         if piece.markup {
-            output.push_str("\x1b[36m");
-            output.push_str(&text.replace('\n', "\x1b[0m\n\x1b[36m"));
+            output.push_str(&markup);
+            output.push_str(&text.replace('\n', &format!("\x1b[0m\n{markup}")));
             output.push_str("\x1b[0m");
         } else {
             output.push_str(&text);

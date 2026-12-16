@@ -1,4 +1,5 @@
 use super::fields::*;
+use super::theme::{Slot, Theme};
 use super::*;
 use ratatui::backend::TestBackend;
 use ratatui::style::Color;
@@ -87,7 +88,7 @@ fn renders_embedded_documents_and_preserves_raw_json() {
     assert!(state.cached_lines.iter().any(|line| {
         line.styled
             .iter()
-            .any(|span| span.style.fg == Some(Color::Cyan))
+            .any(|span| span.style.fg == Some(Theme::new(true).color(Slot::Acc)))
     }));
     state.right_query = Some("searchable text".into());
     state.rebuild_search_lines();
@@ -341,4 +342,57 @@ fn test_backend_renders_master_and_detail() {
     assert!(rendered.contains("Records 1/1"));
     assert!(rendered.contains("connected"));
     assert!(rendered.contains("Tab focus"));
+}
+
+#[test]
+fn colours_come_only_from_the_theme() {
+    let literal = regex::Regex::new(r"Color::|#[0-9a-fA-F]{6}\b|\\x1b\[[349]").unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = vec![root.join("documents.rs")];
+    for entry in std::fs::read_dir(root.join("tui")).unwrap() {
+        files.push(entry.unwrap().path());
+    }
+    for path in files {
+        let name = path.file_name().unwrap().to_string_lossy();
+        if name == "theme.rs" || name == "tests.rs" {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        for (i, line) in source.lines().enumerate() {
+            assert!(
+                !literal.is_match(line),
+                "{name}:{} names a colour outside theme.rs: {}",
+                i + 1,
+                line.trim()
+            );
+        }
+    }
+}
+
+#[test]
+fn no_colour_draws_no_colour_and_colour_uses_the_palette() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("trace.jsonl");
+    std::fs::write(
+        &path,
+        "{\"event\":\"boot\",\"note\":\"# Title\\n\\n**bold**\",\"n\":1}\n",
+    )
+    .unwrap();
+    for color in [false, true] {
+        let mut file = File::open(&path).unwrap();
+        let mut state = State::new(&path, index_file(&path).unwrap(), color);
+        state.update_selected(&mut file);
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let coloured = buffer
+            .content
+            .iter()
+            .any(|cell| cell.fg != Color::Reset || cell.bg != Color::Reset);
+        assert_eq!(coloured, color, "colour {color}");
+        if color {
+            let accent = Theme::new(true).color(Slot::Acc);
+            assert!(buffer.content.iter().any(|cell| cell.fg == accent));
+        }
+    }
 }

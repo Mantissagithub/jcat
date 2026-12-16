@@ -1,6 +1,7 @@
 mod fields;
 #[cfg(test)]
 mod tests;
+pub(crate) mod theme;
 mod view_inspect;
 
 use std::collections::HashMap;
@@ -622,6 +623,9 @@ pub fn run(path: &Path, color: bool) -> Result<(), String> {
         let _ = crossterm::terminal::disable_raw_mode();
         return Err(error.to_string());
     }
+    if color {
+        let _ = crossterm::execute!(stdout, crossterm::style::Print(theme::terminal_colors()));
+    }
     let backend = CrosstermBackend::new(stdout);
     let terminal_result = Terminal::new(backend);
     let result = match terminal_result {
@@ -650,6 +654,12 @@ pub fn run(path: &Path, color: bool) -> Result<(), String> {
         }
         Err(error) => Err(error.to_string()),
     };
+    if color {
+        let _ = crossterm::execute!(
+            io::stdout(),
+            crossterm::style::Print(theme::RESET_TERMINAL_COLORS)
+        );
+    }
     let screen_restore = crossterm::execute!(
         io::stdout(),
         crossterm::terminal::LeaveAlternateScreen,
