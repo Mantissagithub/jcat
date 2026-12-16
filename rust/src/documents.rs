@@ -14,7 +14,7 @@ pub(crate) fn render_field(text: &str) -> Option<Text<'static>> {
     let rendered = if text.trim_start().starts_with('<') {
         render_xml(text).ok()?
     } else if MARKDOWN_SYNTAX.is_match(text) {
-        let normalized = super::tui::safe_text(&text.replace("\r\n", "\n"));
+        let normalized = crate::tui::safe_text(&text.replace("\r\n", "\n"));
         MadSkin::default().text(&normalized, None).to_string()
     } else {
         return None;
@@ -141,7 +141,7 @@ fn render_xml(text: &str) -> Result<String, String> {
             }
             output.push_str(&"  ".repeat(piece.depth));
         }
-        let text = super::tui::safe_text(piece.text);
+        let text = crate::tui::safe_text(piece.text);
         if piece.markup {
             output.push_str("\x1b[36m");
             output.push_str(&text.replace('\n', "\x1b[0m\n\x1b[36m"));
