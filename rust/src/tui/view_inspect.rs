@@ -1,12 +1,11 @@
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{
-    Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap,
-};
+use ratatui::widgets::{Clear, List, ListItem, ListState, Paragraph, Wrap};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use super::fields::ValueKind;
+use super::fields::{DisplayLine, ValueKind};
+use super::layout::{inner_w, panel, rows, truncate};
 use super::theme::Theme;
 use super::{Focus, SearchTarget, State};
 
@@ -109,24 +108,16 @@ fn json_line(line: &str, query: Option<&str>, t: Theme) -> Line<'static> {
     Line::from(spans)
 }
 
-pub(super) fn draw(frame: &mut ratatui::Frame, state: &mut State) {
+pub(super) fn draw(frame: &mut ratatui::Frame, state: &State) {
     let t = Theme::new(state.color);
-    let area = frame.area();
-    if area.width < 50 || area.height < 10 {
+    let l = state.layout();
+    if l.too_small {
         frame.render_widget(
             Paragraph::new("Resize terminal to at least 50 columns × 10 rows (q quits)."),
-            area,
+            frame.area(),
         );
         return;
     }
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(1),
-            Constraint::Min(3),
-            Constraint::Length(1),
-        ])
-        .split(area);
     let mode = if state.raw_mode {
         " RAW JSON "
     } else {
@@ -137,183 +128,10 @@ pub(super) fn draw(frame: &mut ratatui::Frame, state: &mut State) {
             Span::styled(format!(" jcat  {}  ", state.source), t.label()),
             Span::styled(mode, t.badge()),
         ])),
-        chunks[0],
+        l.header,
     );
-    let panes = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(35), Constraint::Percentage(65)])
-        .split(chunks[1]);
-    state.inspector_width = panes[1].width.saturating_sub(8) as usize;
-    let list_title = if let Some(q) = &state.left_query {
-        format!(
-            "Records {}/{} · /{}",
-            state.visible.len(),
-            state.entries.len(),
-            q
-        )
-    } else {
-        format!("Records {}/{}", state.visible.len(), state.entries.len())
-    };
-    let list_style = t.border(state.focus == Focus::List);
-    let list_rows = panes[0].height.saturating_sub(2) as usize;
-    state.list_rows = list_rows.max(1);
-    state.inspector_rows = panes[1].height.saturating_sub(2) as usize;
-    state.clamp_inspector();
-    let list_first = state.selected.saturating_sub(list_rows.saturating_sub(1));
-    let list_end = (list_first + list_rows).min(state.visible.len());
-    let preview_width = panes[0].width.saturating_sub(6) as usize;
-    let visible_indices = state
-        .visible
-        .get(list_first..list_end)
-        .unwrap_or(&[])
-        .to_vec();
-    let items = visible_indices
-        .iter()
-        .map(|i| {
-            let e = &state.entries[*i];
-            let preview = state
-                .preview_cache
-                .get(i)
-                .unwrap_or(&e.preview)
-                .chars()
-                .take(preview_width)
-                .collect::<String>();
-            ListItem::new(Line::from(vec![
-                Span::styled(format!("#{} ", i + 1), t.dim()),
-                Span::styled(preview, t.text()),
-            ]))
-        })
-        .collect::<Vec<_>>();
-    let list = List::new(items)
-        .block(
-            Block::default()
-                .title(list_title)
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(list_style),
-        )
-        .highlight_style(t.selected())
-        .highlight_symbol("› ");
-    let mut list_state = ListState::default();
-    if !state.visible.is_empty() {
-        list_state.select(Some(state.selected - list_first));
-    }
-    frame.render_stateful_widget(list, panes[0], &mut list_state);
-    let selected = state.selected_entry().map(|i| &state.entries[i]);
-    let mode = if state.raw_mode { "Raw JSON" } else { "Fields" };
-    let right_title = selected
-        .map(|e| {
-            let message = state.current_message().map_or_else(String::new, |index| {
-                format!(
-                    "Message {}/{} · {} · ",
-                    index + 1,
-                    state.messages.len(),
-                    state.messages[index].role
-                )
-            });
-            let suffix = if state.right_query.is_some() && state.search_lines.is_empty() {
-                " · no matches"
-            } else if state.right_query.is_some() {
-                " · matches"
-            } else {
-                ""
-            };
-            format!(
-                "{}{} · record {} · source line {}{}",
-                message,
-                mode,
-                state.selected_entry().unwrap() + 1,
-                e.source_line,
-                suffix
-            )
-        })
-        .unwrap_or_else(|| format!("{mode} · no records"));
-    let border = t.border(state.focus == Focus::Inspector);
-    let content = if let Some(error) = &state.cached_error {
-        Text::from(error.clone())
-    } else if state.cached_lines.is_empty() {
-        Text::from(if state.entries.is_empty() {
-            "Empty file"
-        } else if state.visible.is_empty() {
-            "No records match this filter"
-        } else {
-            ""
-        })
-    } else {
-        Text::from(
-            state
-                .cached_lines
-                .iter()
-                .enumerate()
-                .skip(state.inspector_scroll)
-                .take(panes[1].height.saturating_sub(2) as usize)
-                .map(|(i, item)| {
-                    let mut spans = Vec::new();
-                    if item.kind == ValueKind::Raw {
-                        spans.push(Span::styled(format!("{:>4} │ ", i + 1), t.dim()));
-                        let visible = slice_cells(
-                            &item.value,
-                            state.inspector_horizontal,
-                            panes[1].width.saturating_sub(8) as usize,
-                        );
-                        spans.extend(json_line(&visible, state.right_query.as_deref(), t).spans);
-                    } else {
-                        let padding = item
-                            .label_width
-                            .saturating_sub(UnicodeWidthStr::width(item.label.as_str()));
-                        let plain = format!(
-                            "{}{}{}  {}",
-                            " ".repeat(item.depth * 2),
-                            item.label,
-                            " ".repeat(padding),
-                            item.value
-                        );
-                        if state.inspector_horizontal > 0 {
-                            spans.push(Span::raw(slice_cells(
-                                &plain,
-                                state.inspector_horizontal,
-                                panes[1].width.saturating_sub(8) as usize,
-                            )));
-                        } else {
-                            spans.push(Span::raw(" ".repeat(item.depth * 2)));
-                            if !item.label.is_empty() {
-                                spans.push(Span::styled(item.label.clone(), t.label()));
-                            }
-                            if item.kind != ValueKind::Key {
-                                spans.push(Span::raw(" ".repeat(padding + 2)));
-                                if t.colored() && !item.styled.is_empty() {
-                                    spans.extend(item.styled.iter().cloned());
-                                } else {
-                                    spans
-                                        .push(Span::styled(item.value.clone(), t.value(item.kind)));
-                                }
-                            }
-                        }
-                    }
-                    if state
-                        .search_lines
-                        .iter()
-                        .any(|(line_index, _)| *line_index == i)
-                    {
-                        for span in &mut spans {
-                            span.style = t.matched();
-                        }
-                    }
-                    Line::from(spans)
-                })
-                .collect::<Vec<_>>(),
-        )
-    };
-    frame.render_widget(
-        Paragraph::new(content).block(
-            Block::default()
-                .title(right_title)
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(border),
-        ),
-        panes[1],
-    );
+    list_panel(frame, l.list, state, t);
+    inspector_panel(frame, l.inspector, state, t);
     let footer = if let Some((target, prompt)) = &state.prompt {
         let scope = match target {
             SearchTarget::List => "Records",
@@ -339,8 +157,9 @@ pub(super) fn draw(frame: &mut ratatui::Frame, state: &mut State) {
                 .map_or(0, |_| state.search_lines.len())
         )
     };
-    frame.render_widget(Paragraph::new(footer).style(t.dim()), chunks[2]);
+    frame.render_widget(Paragraph::new(footer).style(t.dim()), l.footer);
     if state.help {
+        let area = frame.area();
         let rect = centered(
             area,
             area.width.saturating_sub(8).min(74),
@@ -351,15 +170,158 @@ pub(super) fn draw(frame: &mut ratatui::Frame, state: &mut State) {
         frame.render_widget(
             Paragraph::new(manual)
                 .scroll((state.help_scroll, 0))
-                .block(
-                    Block::default()
-                        .title("Help / Search manual")
-                        .borders(Borders::ALL)
-                        .border_type(BorderType::Rounded)
-                        .border_style(t.border(true)),
-                )
+                .block(panel(t, true, "Help / Search manual", "", rect.width))
                 .wrap(Wrap { trim: false }),
             rect,
         );
     }
+}
+
+fn list_panel(frame: &mut ratatui::Frame, area: Rect, state: &State, t: Theme) {
+    let mut title = format!("Records {}/{}", state.visible.len(), state.entries.len());
+    if let Some(q) = &state.left_query {
+        title += &format!(" · /{q}");
+    }
+    let rows = state.list_rows();
+    let first = state.selected.saturating_sub(rows.saturating_sub(1));
+    let end = (first + rows).min(state.visible.len());
+    let preview_width = inner_w(area).saturating_sub(2);
+    let items = state.visible[first..end]
+        .iter()
+        .map(|i| {
+            let preview = state
+                .preview_cache
+                .get(i)
+                .unwrap_or(&state.entries[*i].preview);
+            ListItem::new(Line::from(vec![
+                Span::styled(format!("#{} ", i + 1), t.dim()),
+                Span::styled(truncate(preview, preview_width, ""), t.text()),
+            ]))
+        })
+        .collect::<Vec<_>>();
+    let list = List::new(items)
+        .block(panel(t, state.focus == Focus::List, &title, "", area.width))
+        .highlight_style(t.selected())
+        .highlight_symbol("› ");
+    let mut list_state = ListState::default();
+    if !state.visible.is_empty() {
+        list_state.select(Some(state.selected - first));
+    }
+    frame.render_stateful_widget(list, area, &mut list_state);
+}
+
+fn inspector_panel(frame: &mut ratatui::Frame, area: Rect, state: &State, t: Theme) {
+    let mode = if state.raw_mode { "Raw JSON" } else { "Fields" };
+    let title = state.selected_entry().map_or_else(
+        || format!("{mode} · no records"),
+        |index| {
+            let message = state.current_message().map_or_else(String::new, |m| {
+                format!(
+                    "Message {}/{} · {} · ",
+                    m + 1,
+                    state.messages.len(),
+                    state.messages[m].role
+                )
+            });
+            let suffix = match &state.right_query {
+                Some(_) if state.search_lines.is_empty() => " · no matches",
+                Some(_) => " · matches",
+                None => "",
+            };
+            format!(
+                "{message}{mode} · record {} · source line {}{suffix}",
+                index + 1,
+                state.entries[index].source_line,
+            )
+        },
+    );
+    let inner = inner_w(area);
+    let content = if let Some(error) = &state.cached_error {
+        Text::from(error.clone())
+    } else if state.cached_lines.is_empty() {
+        Text::from(if state.entries.is_empty() {
+            "Empty file"
+        } else if state.visible.is_empty() {
+            "No records match this filter"
+        } else {
+            ""
+        })
+    } else {
+        Text::from(
+            state
+                .cached_lines
+                .iter()
+                .enumerate()
+                .skip(state.inspector_scroll)
+                .take(rows(area))
+                .map(|(i, item)| inspector_line(state, t, i, item, inner))
+                .collect::<Vec<_>>(),
+        )
+    };
+    frame.render_widget(
+        Paragraph::new(content).block(panel(
+            t,
+            state.focus == Focus::Inspector,
+            &title,
+            "",
+            area.width,
+        )),
+        area,
+    );
+}
+
+fn inspector_line(
+    state: &State,
+    t: Theme,
+    i: usize,
+    item: &DisplayLine,
+    inner: usize,
+) -> Line<'static> {
+    let mut spans = Vec::new();
+    if item.kind == ValueKind::Raw {
+        spans.push(Span::styled(format!("{:>4} │ ", i + 1), t.dim()));
+        let visible = slice_cells(
+            &item.value,
+            state.inspector_horizontal,
+            inner.saturating_sub(7),
+        );
+        spans.extend(json_line(&visible, state.right_query.as_deref(), t).spans);
+    } else {
+        let padding = item
+            .label_width
+            .saturating_sub(UnicodeWidthStr::width(item.label.as_str()));
+        if state.inspector_horizontal > 0 {
+            let plain = format!(
+                "{}{}{}  {}",
+                " ".repeat(item.depth * 2),
+                item.label,
+                " ".repeat(padding),
+                item.value
+            );
+            spans.push(Span::raw(slice_cells(
+                &plain,
+                state.inspector_horizontal,
+                inner,
+            )));
+        } else {
+            spans.push(Span::raw(" ".repeat(item.depth * 2)));
+            if !item.label.is_empty() {
+                spans.push(Span::styled(item.label.clone(), t.label()));
+            }
+            if item.kind != ValueKind::Key {
+                spans.push(Span::raw(" ".repeat(padding + 2)));
+                if t.colored() && !item.styled.is_empty() {
+                    spans.extend(item.styled.iter().cloned());
+                } else {
+                    spans.push(Span::styled(item.value.clone(), t.value(item.kind)));
+                }
+            }
+        }
+    }
+    if state.search_lines.iter().any(|(line, _)| *line == i) {
+        for span in &mut spans {
+            span.style = t.matched();
+        }
+    }
+    Line::from(spans)
 }

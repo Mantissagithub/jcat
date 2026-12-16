@@ -1,4 +1,5 @@
 mod fields;
+mod layout;
 #[cfg(test)]
 mod tests;
 pub(crate) mod theme;
@@ -47,6 +48,9 @@ enum SearchTarget {
 }
 
 struct State {
+    file: File,
+    width: u16,
+    height: u16,
     entries: Vec<Entry>,
     visible: Vec<usize>,
     selected: usize,
@@ -58,9 +62,6 @@ struct State {
     help_scroll: u16,
     inspector_scroll: usize,
     inspector_horizontal: usize,
-    inspector_rows: usize,
-    list_rows: usize,
-    inspector_width: usize,
     raw_mode: bool,
     cached_raw: bool,
     cached_width: usize,
@@ -117,18 +118,24 @@ fn index_file(path: &Path) -> io::Result<Vec<Entry>> {
     Ok(entries)
 }
 
-fn load_record(
-    file: &mut File,
-    entry: &Entry,
-    raw_mode: bool,
-    width: usize,
-) -> io::Result<(Vec<DisplayLine>, Option<String>)> {
+/// Reads one record without its line ending.
+fn read_entry(mut file: &File, entry: &Entry) -> io::Result<Vec<u8>> {
     file.seek(SeekFrom::Start(entry.offset))?;
     let mut raw = vec![0; entry.len as usize];
     file.read_exact(&mut raw)?;
     while matches!(raw.last(), Some(b'\n' | b'\r')) {
         raw.pop();
     }
+    Ok(raw)
+}
+
+fn load_record(
+    file: &File,
+    entry: &Entry,
+    raw_mode: bool,
+    width: usize,
+) -> io::Result<(Vec<DisplayLine>, Option<String>)> {
+    let raw = read_entry(file, entry)?;
     match serde_json::from_slice::<serde_json::Value>(&raw) {
         Ok(value) if raw_mode => Ok((
             serde_json::to_string_pretty(&value)
@@ -163,9 +170,14 @@ fn load_record(
 }
 
 impl State {
-    fn new(path: &Path, entries: Vec<Entry>, color: bool) -> Self {
+    fn open(path: &Path, color: bool) -> io::Result<Self> {
+        let entries = index_file(path)?;
+        let file = File::open(path)?;
         let visible = (0..entries.len()).collect();
-        Self {
+        Ok(Self {
+            file,
+            width: 80,
+            height: 24,
             entries,
             visible,
             selected: 0,
@@ -177,9 +189,6 @@ impl State {
             help_scroll: 0,
             inspector_scroll: 0,
             inspector_horizontal: 0,
-            inspector_rows: 1,
-            list_rows: 1,
-            inspector_width: 48,
             raw_mode: false,
             cached_raw: false,
             cached_width: 0,
@@ -196,13 +205,29 @@ impl State {
                 .into_owned(),
             color,
             preview_cache: HashMap::new(),
-        }
+        })
     }
-    fn cache_previews(&mut self, file: &mut File) -> io::Result<()> {
-        let first = self
-            .selected
-            .saturating_sub(self.list_rows.saturating_sub(1));
-        let end = (first + self.list_rows).min(self.visible.len());
+    fn layout(&self) -> layout::Layout {
+        layout::compute_layout(self.width, self.height)
+    }
+    /// How many records the list shows; one row is its column header.
+    fn list_rows(&self) -> usize {
+        layout::rows(self.layout().list)
+    }
+    fn inspector_rows(&self) -> usize {
+        layout::rows(self.layout().inspector)
+    }
+    /// Brings the caches in line with the selection, the screen and the
+    /// terminal size. Each step is a no-op when its key matches.
+    fn prepare(&mut self) {
+        self.update_selected();
+        self.cache_previews();
+        self.clamp_inspector();
+    }
+    fn cache_previews(&mut self) {
+        let rows = self.list_rows();
+        let first = self.selected.saturating_sub(rows.saturating_sub(1));
+        let end = (first + rows).min(self.visible.len());
         for entry_index in self.visible.get(first..end).unwrap_or(&[]).iter().copied() {
             if self.preview_cache.contains_key(&entry_index) {
                 continue;
@@ -211,16 +236,13 @@ impl State {
                 self.preview_cache.clear();
             }
             let entry = &self.entries[entry_index];
-            file.seek(SeekFrom::Start(entry.offset))?;
-            let mut raw = vec![0; entry.len as usize];
-            file.read_exact(&mut raw)?;
-            let summary = serde_json::from_slice::<serde_json::Value>(&raw)
+            let summary = read_entry(&self.file, entry)
                 .ok()
+                .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
                 .and_then(record_summary)
                 .unwrap_or_else(|| entry.preview.clone());
             self.preview_cache.insert(entry_index, summary);
         }
-        Ok(())
     }
     fn selected_entry(&self) -> Option<usize> {
         self.visible.get(self.selected).copied()
@@ -231,7 +253,7 @@ impl State {
     fn last_inspector_row(&self) -> usize {
         self.cached_lines
             .len()
-            .saturating_sub(self.inspector_rows)
+            .saturating_sub(self.inspector_rows())
             .max(self.messages.last().map_or(0, |message| message.row))
     }
     fn current_message(&self) -> Option<usize> {
@@ -252,12 +274,12 @@ impl State {
             self.focus = Focus::Inspector;
         }
     }
-    fn filter(&mut self, file: &mut File) -> io::Result<()> {
+    fn filter(&mut self) -> io::Result<()> {
         let query = self.left_query.as_ref().map(|q| q.to_lowercase());
         self.visible.clear();
         for (i, entry) in self.entries.iter().enumerate() {
             let found = match &query {
-                Some(q) => record_matches(file, entry, q)?,
+                Some(q) => record_matches(&self.file, entry, q)?,
                 None => true,
             };
             if found {
@@ -272,7 +294,8 @@ impl State {
         self.clamp_inspector();
         Ok(())
     }
-    fn update_selected(&mut self, file: &mut File) {
+    fn update_selected(&mut self) {
+        let width = layout::inner_w(self.layout().inspector);
         let Some(index) = self.selected_entry() else {
             self.cached_entry = None;
             self.cached_lines.clear();
@@ -281,7 +304,7 @@ impl State {
             return;
         };
         if self.cached_entry == Some(index)
-            && self.cached_width == self.inspector_width
+            && self.cached_width == width
             && self.cached_raw == self.raw_mode
         {
             return;
@@ -293,12 +316,7 @@ impl State {
             None
         };
         self.cached_lines.clear();
-        match load_record(
-            file,
-            &self.entries[index],
-            self.raw_mode,
-            self.inspector_width,
-        ) {
+        match load_record(&self.file, &self.entries[index], self.raw_mode, width) {
             Ok((lines, error)) => {
                 self.cached_lines = lines;
                 self.cached_error = error;
@@ -309,7 +327,7 @@ impl State {
             }
         }
         self.cached_entry = Some(index);
-        self.cached_width = self.inspector_width;
+        self.cached_width = width;
         self.cached_raw = self.raw_mode;
         self.messages = self
             .cached_lines
@@ -455,14 +473,12 @@ fn record_summary(value: serde_json::Value) -> Option<String> {
     Some(summary)
 }
 
-fn record_matches(file: &mut File, entry: &Entry, query: &str) -> io::Result<bool> {
-    file.seek(SeekFrom::Start(entry.offset))?;
-    let mut raw = vec![0; entry.len as usize];
-    file.read_exact(&mut raw)?;
+fn record_matches(file: &File, entry: &Entry, query: &str) -> io::Result<bool> {
+    let raw = read_entry(file, entry)?;
     Ok(String::from_utf8_lossy(&raw).to_lowercase().contains(query))
 }
 
-fn handle(state: &mut State, file: &mut File, key: KeyEvent) -> Result<bool, String> {
+fn handle(state: &mut State, key: KeyEvent) -> Result<bool, String> {
     if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
         return Ok(true);
     }
@@ -489,9 +505,9 @@ fn handle(state: &mut State, file: &mut File, key: KeyEvent) -> Result<bool, Str
                 SearchTarget::List => {
                     state.left_query = (!prompt.is_empty()).then_some(prompt);
                     state
-                        .filter(file)
+                        .filter()
                         .map_err(|e| format!("search read error: {e}"))?;
-                    state.update_selected(file);
+                    state.update_selected();
                 }
                 SearchTarget::Inspector => {
                     state.right_query = (!prompt.is_empty()).then_some(prompt);
@@ -534,7 +550,7 @@ fn handle(state: &mut State, file: &mut File, key: KeyEvent) -> Result<bool, Str
             if state.focus == Focus::List {
                 state.left_query = None;
                 state
-                    .filter(file)
+                    .filter()
                     .map_err(|e| format!("search read error: {e}"))?;
             } else {
                 state.right_query = None;
@@ -580,20 +596,20 @@ fn handle(state: &mut State, file: &mut File, key: KeyEvent) -> Result<bool, Str
         }
         KeyCode::PageDown => {
             if state.focus == Focus::List {
-                state.move_selection(state.list_rows.max(1) as isize)
+                state.move_selection(state.list_rows() as isize)
             } else {
                 state.inspector_scroll = state
                     .inspector_scroll
-                    .saturating_add(state.inspector_rows.max(1))
+                    .saturating_add(state.inspector_rows())
             }
         }
         KeyCode::PageUp => {
             if state.focus == Focus::List {
-                state.move_selection(-(state.list_rows.max(1) as isize))
+                state.move_selection(-(state.list_rows() as isize))
             } else {
                 state.inspector_scroll = state
                     .inspector_scroll
-                    .saturating_sub(state.inspector_rows.max(1))
+                    .saturating_sub(state.inspector_rows())
             }
         }
         KeyCode::Char('n') => state.jump_match(true),
@@ -608,16 +624,12 @@ fn handle(state: &mut State, file: &mut File, key: KeyEvent) -> Result<bool, Str
         }
         _ => {}
     }
-    state.update_selected(file);
-    state.clamp_inspector();
+    state.prepare();
     Ok(false)
 }
 
 pub fn run(path: &Path, color: bool) -> Result<(), String> {
-    let entries = index_file(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut state = State::new(path, entries, color);
-    state.update_selected(&mut file);
+    let mut state = State::open(path, color).map_err(|e| format!("{}: {e}", path.display()))?;
     crossterm::terminal::enable_raw_mode().map_err(|e| e.to_string())?;
     let mut stdout = io::stdout();
     if let Err(error) = crossterm::execute!(stdout, crossterm::terminal::EnterAlternateScreen) {
@@ -634,16 +646,12 @@ pub fn run(path: &Path, color: bool) -> Result<(), String> {
             let result = (|| -> io::Result<()> {
                 loop {
                     let size = terminal.size()?;
-                    let rows = size.height.saturating_sub(4).max(1) as usize;
-                    state.list_rows = rows;
-                    state.inspector_width =
-                        (size.width as usize * 65 / 100).saturating_sub(8).max(18);
-                    state.update_selected(&mut file);
-                    state.cache_previews(&mut file)?;
-                    terminal.draw(|frame| draw(frame, &mut state))?;
+                    (state.width, state.height) = (size.width, size.height);
+                    state.prepare();
+                    terminal.draw(|frame| draw(frame, &state))?;
                     if event::poll(Duration::from_millis(150))?
                         && let Event::Key(key) = event::read()?
-                        && handle(&mut state, &mut file, key).map_err(io::Error::other)?
+                        && handle(&mut state, key).map_err(io::Error::other)?
                     {
                         break;
                     }
