@@ -45,11 +45,11 @@ go build -trimpath -ldflags '-s -w' -o jcat-go .
 
 `--plain` forces formatter mode; `--interactive` requires a named file and terminal input/output. In the inspector, `/` searches the focused pane, `Enter` applies a record filter, `Tab` changes focus, and `r` toggles fields/raw JSON. `j`/`k` or arrows navigate, `n`/`N` visit matches, `?` opens help, and `q` exits. Search is case-insensitive literal text.
 
-The Go viewer opens on an overview. A stats strip shows ok and error counts, latency p50/p95, and token totals, and fills in while a background scan reads the file. The record table detects status, title, latency, and token columns from common field names such as `status`, `level`, `task`, `event`, `latency_ms`, `duration_ms`, and `usage.input_tokens`. Error records are red and the slowest ones amber. The right pane summarizes the selected record. Press `Enter` to open a record: traces open as a chat, and other records open in the fields inspector. Press `c`, `f`, or `r` to switch between chat, fields, and raw JSON, and `Esc` to go back.
+Both viewers open on an overview. A stats strip shows ok and error counts, latency p50/p95, and token totals, and fills in while a background scan reads the file. The record table detects status, title, latency, and token columns from common field names such as `status`, `level`, `task`, `event`, `latency_ms`, `duration_ms`, and `usage.input_tokens`. Error records are red and the slowest ones amber. The right pane summarizes the selected record. Press `Enter` to open a record: traces open as a chat, and other records open in the fields inspector. Press `c`, `f`, or `r` to switch between chat, fields, and raw JSON, and `Esc` to go back.
 
 <img alt="jcat overview: stats strip, record table with status dots and latency bars, and a summary of the selected trace" src="assets/jcat-overview.png" width="720">
 
-In chat, each message is a block coloured by role. `[` and `]` move between messages, `space` folds the current one, and `J`/`K` move to the next or previous record. System prompts start folded. An outline pane lists the messages and the run's stats. The Rust viewer keeps the two-pane inspector.
+In chat, each message is a block coloured by role. `[` and `]` move between messages, `space` folds the current one, and `J`/`K` move to the next or previous record. System prompts start folded. An outline pane lists the messages and the run's stats.
 
 <img alt="jcat chat view: a trace shown as role-coloured messages with an outline and run stats" src="assets/jcat-chat.png" width="720">
 
