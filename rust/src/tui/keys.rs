@@ -8,6 +8,7 @@ use super::{Focus, SearchTarget, State};
 /// What the body shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Screen {
+    Overview,
     Fields,
     Raw,
 }
@@ -44,7 +45,51 @@ const fn also(keys: &'static [&'static str], act: fn(&mut State)) -> Binding {
     bind(keys, "", "", "", act)
 }
 
-pub(super) const TABS: [Screen; 2] = [Screen::Fields, Screen::Raw];
+pub(super) const TABS: [Screen; 3] = [Screen::Overview, Screen::Fields, Screen::Raw];
+
+const OVERVIEW: &[Binding] = &[
+    bind(
+        &["enter"],
+        "Enter",
+        "open",
+        "Open the record in fields",
+        |s| s.set_screen(Screen::Fields),
+    ),
+    bind(
+        &["j", "down"],
+        "j/k",
+        "move",
+        "Select the next or previous record",
+        |s| s.move_selection(1),
+    ),
+    also(&["k", "up"], |s| s.move_selection(-1)),
+    bind(&["f"], "f", "fields", "Inspect every field", |s| {
+        s.set_screen(Screen::Fields)
+    }),
+    bind(&["r"], "r", "raw", "Show the record as JSON", |s| {
+        s.set_screen(Screen::Raw)
+    }),
+    bind(
+        &["/"],
+        "/",
+        "filter",
+        "Filter records by literal text",
+        |s| s.start_search(SearchTarget::List),
+    ),
+    bind(&["esc"], "Esc", "", "Clear the record filter", |s| {
+        if s.left_query.is_some() {
+            s.clear_query(Focus::List)
+        }
+    }),
+    bind(&["pgdown"], "PgUp/PgDn", "", "Move a page", |s| {
+        s.move_selection(s.list_rows() as isize)
+    }),
+    also(&["pgup"], |s| s.move_selection(-(s.list_rows() as isize))),
+    bind(&["home"], "Home/End", "", "First or last record", |s| {
+        s.move_to(0)
+    }),
+    also(&["end"], |s| s.move_to(s.visible.len().saturating_sub(1))),
+];
 
 const GLOBAL: &[Binding] = &[
     bind(&["?"], "?", "help", "Show or hide this help", |s| {
@@ -107,9 +152,13 @@ const fn inspect(other: &'static str, toggle: fn(&mut State)) -> [Binding; 17] {
         bind(&["f"], "f", "", "Inspect every field", |s| {
             s.set_screen(Screen::Fields)
         }),
-        bind(&["esc"], "Esc", "clear", "Clear the focused search", |s| {
-            s.clear_query(s.focus)
-        }),
+        bind(
+            &["esc"],
+            "Esc",
+            "back",
+            "Clear the focused search; with none, back to the overview",
+            State::esc_inspect,
+        ),
         bind(
             &["h", "left"],
             "h/l",
@@ -168,6 +217,7 @@ const RAW: [Binding; 17] = inspect("fields", |s| s.set_screen(Screen::Fields));
 impl Screen {
     pub(super) fn tab(self) -> &'static str {
         match self {
+            Screen::Overview => "overview",
             Screen::Fields => "fields",
             Screen::Raw => "raw",
         }
@@ -175,6 +225,7 @@ impl Screen {
 
     fn bindings(self) -> impl Iterator<Item = &'static Binding> {
         let own: &'static [Binding] = match self {
+            Screen::Overview => OVERVIEW,
             Screen::Fields => &FIELDS,
             Screen::Raw => &RAW,
         };
@@ -235,12 +286,15 @@ impl State {
                 t.dim(),
             );
         }
-        let prefix = format!(
-            " {}/{} rows · {} matches │ ",
-            self.visible.len(),
-            self.entries.len(),
-            self.search_lines.len()
-        );
+        let prefix = match self.screen {
+            Screen::Fields | Screen::Raw => format!(
+                " {}/{} rows · {} matches │ ",
+                self.visible.len(),
+                self.entries.len(),
+                self.search_lines.len()
+            ),
+            Screen::Overview => " ".into(),
+        };
         if width(&prefix) > w {
             return Line::styled(truncate(&prefix, w, ""), t.dim());
         }

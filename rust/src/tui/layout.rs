@@ -1,9 +1,11 @@
 use ratatui::layout::Rect;
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Padding};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use super::theme::{Slot, Theme};
+use super::keys::Screen;
+use super::theme::Theme;
 
 /// Every panel position the screen draws. Rects a screen does not use stay
 /// empty.
@@ -13,27 +15,58 @@ pub(super) struct Layout {
     pub(super) footer: Rect,
     pub(super) list: Rect,
     pub(super) inspector: Rect,
+    pub(super) stats: Rect,
+    pub(super) table: Rect,
+    pub(super) summary: Rect,
 }
 
 /// The only place that turns a terminal size into panel sizes; wrapping,
 /// paging and drawing all read the same rects.
-pub(super) fn compute_layout(width: u16, height: u16) -> Layout {
+pub(super) fn compute_layout(width: u16, height: u16, screen: Screen) -> Layout {
     let body = Rect::new(0, 1, width, height.saturating_sub(2));
-    let list = width * 35 / 100;
-    Layout {
+    let mut l = Layout {
         too_small: width < 50 || height < 10,
         header: Rect::new(0, 0, width, 1),
         footer: Rect::new(0, height.saturating_sub(1), width, 1),
-        list: Rect {
-            width: list,
-            ..body
-        },
-        inspector: Rect {
-            x: list,
-            width: width - list,
-            ..body
-        },
+        list: Rect::default(),
+        inspector: Rect::default(),
+        stats: Rect::default(),
+        table: Rect::default(),
+        summary: Rect::default(),
+    };
+    match screen {
+        Screen::Overview => {
+            l.stats = Rect { height: 3, ..body };
+            let rest = Rect {
+                y: body.y + 3,
+                height: body.height.saturating_sub(3),
+                ..body
+            };
+            let table = width * 52 / 100;
+            l.table = Rect {
+                width: table,
+                ..rest
+            };
+            l.summary = Rect {
+                x: table,
+                width: width - table,
+                ..rest
+            };
+        }
+        Screen::Fields | Screen::Raw => {
+            let list = width * 35 / 100;
+            l.list = Rect {
+                width: list,
+                ..body
+            };
+            l.inspector = Rect {
+                x: list,
+                width: width - list,
+                ..body
+            };
+        }
     }
+    l
 }
 
 /// Width inside a panel's border and one column of padding on each side.
@@ -86,10 +119,7 @@ pub(super) fn panel(t: Theme, focused: bool, title: &str, rtitle: &str, w: u16) 
     let (edge, head) = if focused {
         (t.border(true), t.label())
     } else {
-        (
-            t.border(false),
-            t.fg(ratatui::style::Style::new(), Slot::Sub),
-        )
+        (t.border(false), t.sub())
     };
     let title = truncate(title, w.saturating_sub(6), "…");
     let rtitle = truncate(rtitle, w.saturating_sub(10 + width(&title)), "…");
@@ -109,4 +139,37 @@ pub(super) fn panel(t: Theme, focused: bool, title: &str, rtitle: &str, w: u16) 
         );
     }
     block
+}
+
+pub(super) fn pad_left(s: &str, w: usize) -> String {
+    format!("{}{s}", " ".repeat(w.saturating_sub(width(s))))
+}
+
+/// Fits s to exactly w cells, cutting with an ellipsis.
+pub(super) fn pad_right(s: &str, w: usize) -> String {
+    let s = truncate(s, w, "…");
+    let pad = w.saturating_sub(width(&s));
+    s + &" ".repeat(pad)
+}
+
+/// Builds a row from styled runs cut to width. A selected row carries its
+/// highlight under every run and out to the edge.
+pub(super) fn row(
+    t: Theme,
+    selected: bool,
+    w: usize,
+    spans: Vec<(Style, String)>,
+) -> Line<'static> {
+    let mut out = Vec::new();
+    let mut used = 0;
+    for (style, text) in spans {
+        let style = if selected { t.on_sel(style) } else { style };
+        let text = truncate(&text, w.saturating_sub(used), "");
+        used += width(&text);
+        out.push(Span::styled(text, style));
+    }
+    if selected && used < w {
+        out.push(Span::styled(" ".repeat(w - used), t.on_sel(Style::new())));
+    }
+    Line::from(out)
 }

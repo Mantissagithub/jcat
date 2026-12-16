@@ -1,3 +1,4 @@
+mod columns;
 mod fields;
 mod keys;
 mod layout;
@@ -6,12 +7,13 @@ mod tests;
 pub(crate) mod theme;
 mod trace;
 mod view_inspect;
+mod view_overview;
 
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers};
@@ -21,8 +23,10 @@ use ratatui::widgets::{Clear, Paragraph};
 use ratatui::{Terminal, backend::CrosstermBackend};
 use unicode_width::UnicodeWidthStr;
 
+use columns::{Aggregate, Cells, Column, Metrics, Schema, Status};
 pub(crate) use fields::safe_text;
 use fields::{DisplayLine, ValueKind, display_fields, folded_index};
+use trace::TraceMessage;
 
 const PREVIEW_CHARS: usize = 72;
 
@@ -54,7 +58,7 @@ struct State {
     file: File,
     width: u16,
     height: u16,
-    entries: Vec<Entry>,
+    entries: Arc<[Entry]>,
     visible: Vec<usize>,
     selected: usize,
     focus: Focus,
@@ -79,6 +83,11 @@ struct State {
     source: String,
     color: bool,
     preview_cache: HashMap<usize, String>,
+    sel: Option<Selection>,
+    schema: Schema,
+    metrics: Vec<Metrics>,
+    agg: Aggregate,
+    scan_next: usize,
 }
 
 fn index_file(path: &Path) -> io::Result<Vec<Entry>> {
@@ -134,53 +143,58 @@ fn read_entry(mut file: &File, entry: &Entry) -> io::Result<Vec<u8>> {
     Ok(raw)
 }
 
-fn load_record(
-    file: &File,
-    entry: &Entry,
-    raw_mode: bool,
-    width: usize,
-) -> io::Result<(Vec<DisplayLine>, Option<String>)> {
-    let raw = read_entry(file, entry)?;
-    match serde_json::from_slice::<serde_json::Value>(&raw) {
-        Ok(value) if raw_mode => Ok((
-            serde_json::to_string_pretty(&value)
-                .unwrap_or_default()
-                .lines()
-                .enumerate()
-                .map(|(index, line)| DisplayLine {
-                    depth: 0,
-                    label: String::new(),
-                    label_width: 0,
-                    value: line.to_owned(),
-                    styled: Vec::new(),
-                    kind: ValueKind::Raw,
-                    search_text: Arc::from(line.to_owned()),
-                    source_id: index + 1,
-                    start: 0,
-                    end: line.len(),
-                    message_role: None,
-                })
-                .collect(),
-            None,
-        )),
-        Ok(value) => Ok((display_fields(&value, width), None)),
-        Err(error) => Ok((
-            Vec::new(),
-            Some(format!(
-                "Invalid JSON at physical line {}: {error}",
-                entry.source_line
-            )),
-        )),
+/// Everything parsed from the selected record. The inspector and the
+/// overview summary derive from it, so a record is read and parsed once per
+/// visit.
+struct Selection {
+    entry: usize,
+    root: Option<serde_json::Value>,
+    err: Option<String>,
+    cells: Cells,
+    messages: Vec<TraceMessage>,
+}
+
+fn inspector_lines(root: &serde_json::Value, raw_mode: bool, width: usize) -> Vec<DisplayLine> {
+    if !raw_mode {
+        return display_fields(root, width);
     }
+    serde_json::to_string_pretty(root)
+        .unwrap_or_default()
+        .lines()
+        .enumerate()
+        .map(|(index, line)| DisplayLine {
+            depth: 0,
+            label: String::new(),
+            label_width: 0,
+            value: line.to_owned(),
+            styled: Vec::new(),
+            kind: ValueKind::Raw,
+            search_text: Arc::from(line.to_owned()),
+            source_id: index + 1,
+            start: 0,
+            end: line.len(),
+            message_role: None,
+        })
+        .collect()
 }
 
 impl State {
     fn open(path: &Path, color: bool) -> io::Result<Self> {
-        let entries = index_file(path)?;
+        let entries: Arc<[Entry]> = index_file(path)?.into();
         let file = File::open(path)?;
         let size = file.metadata()?.len();
         let visible = (0..entries.len()).collect();
+        let schema = columns::detect_schema(&file, &entries);
+        let agg = Aggregate {
+            done: !schema.scans() || entries.is_empty(),
+            ..Aggregate::default()
+        };
         Ok(Self {
+            sel: None,
+            schema,
+            metrics: vec![Metrics::default(); entries.len()],
+            agg,
+            scan_next: 0,
             file,
             width: 80,
             height: 24,
@@ -195,7 +209,7 @@ impl State {
             help_scroll: 0,
             inspector_scroll: 0,
             inspector_horizontal: 0,
-            screen: Screen::Fields,
+            screen: Screen::Overview,
             done: false,
             size,
             cached_raw: false,
@@ -228,6 +242,19 @@ impl State {
     fn start_search(&mut self, target: SearchTarget) {
         self.prompt = Some((target, String::new()));
     }
+    /// Clears the focused search; with nothing to clear, back to the
+    /// overview.
+    fn esc_inspect(&mut self) {
+        let query = match self.focus {
+            Focus::List => &self.left_query,
+            Focus::Inspector => &self.right_query,
+        };
+        if query.is_none() {
+            self.set_screen(Screen::Overview);
+        } else {
+            self.clear_query(self.focus);
+        }
+    }
     fn clear_query(&mut self, focus: Focus) {
         match focus {
             Focus::List => {
@@ -248,14 +275,19 @@ impl State {
         }
     }
     fn layout(&self) -> layout::Layout {
-        layout::compute_layout(self.width, self.height)
+        layout::compute_layout(self.width, self.height, self.screen)
     }
-    /// How many records the list shows; one row is its column header.
+    /// How many records the screen's record list shows; one row of the
+    /// overview table is its column header.
     fn list_rows(&self) -> usize {
-        layout::rows(self.layout().list)
+        let l = self.layout();
+        match self.screen {
+            Screen::Overview => layout::rows(l.table).saturating_sub(1).max(1),
+            Screen::Fields | Screen::Raw => layout::rows(l.list),
+        }
     }
     fn inspector_rows(&self) -> usize {
-        layout::rows(self.layout().inspector)
+        layout::rows(layout::compute_layout(self.width, self.height, Screen::Fields).inspector)
     }
     /// Brings the caches in line with the selection, the screen and the
     /// terminal size. Each step is a no-op when its key matches.
@@ -268,21 +300,39 @@ impl State {
         let rows = self.list_rows();
         let first = self.selected.saturating_sub(rows.saturating_sub(1));
         let end = (first + rows).min(self.visible.len());
-        for entry_index in self.visible.get(first..end).unwrap_or(&[]).iter().copied() {
-            if self.preview_cache.contains_key(&entry_index) {
+        for i in first..end {
+            let entry_index = self.visible[i];
+            let unscanned = self.metrics[entry_index].status == Status::Unscanned;
+            if self.preview_cache.contains_key(&entry_index) && !unscanned {
                 continue;
             }
             if self.preview_cache.len() >= 128 {
                 self.preview_cache.clear();
             }
             let entry = &self.entries[entry_index];
-            let summary = read_entry(&self.file, entry)
-                .ok()
-                .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
-                .and_then(record_summary)
-                .unwrap_or_else(|| entry.preview.clone());
-            self.preview_cache.insert(entry_index, summary);
+            let Ok(raw) = read_entry(&self.file, entry) else {
+                self.preview_cache
+                    .insert(entry_index, entry.preview.clone());
+                continue;
+            };
+            let cells = columns::extract(&raw, self.schema);
+            if unscanned {
+                self.metrics[entry_index] = Metrics::of(&cells);
+            }
+            let preview = match cells.get(Column::Title) {
+                Some(title) => fields::truncate_chars(&title.text, PREVIEW_CHARS),
+                None => serde_json::from_slice(&raw)
+                    .ok()
+                    .and_then(record_summary)
+                    .unwrap_or_else(|| entry.preview.clone()),
+            };
+            self.preview_cache.insert(entry_index, preview);
         }
+    }
+    fn preview(&self, index: usize) -> &str {
+        self.preview_cache
+            .get(&index)
+            .unwrap_or(&self.entries[index].preview)
     }
     fn selected_entry(&self) -> Option<usize> {
         self.visible.get(self.selected).copied()
@@ -334,15 +384,53 @@ impl State {
         self.clamp_inspector();
         Ok(())
     }
+    fn read_selection(&self, index: usize) -> Selection {
+        let entry = &self.entries[index];
+        let mut sel = Selection {
+            entry: index,
+            root: None,
+            err: None,
+            cells: Cells::default(),
+            messages: Vec::new(),
+        };
+        match read_entry(&self.file, entry) {
+            Err(e) => sel.err = Some(format!("Read error: {e}")),
+            Ok(raw) => match serde_json::from_slice(&raw) {
+                Err(e) => {
+                    sel.err = Some(format!(
+                        "Invalid JSON at physical line {}: {e}",
+                        entry.source_line
+                    ))
+                }
+                Ok(root) => {
+                    sel.cells = columns::extract(&raw, self.schema);
+                    sel.messages = trace::trace_messages(&root);
+                    sel.root = Some(root);
+                }
+            },
+        }
+        sel
+    }
     fn update_selected(&mut self) {
-        let width = layout::inner_w(self.layout().inspector);
         let Some(index) = self.selected_entry() else {
+            self.sel = None;
             self.cached_entry = None;
             self.cached_lines.clear();
             self.messages.clear();
             self.cached_error = None;
             return;
         };
+        if self.sel.as_ref().is_none_or(|sel| sel.entry != index) {
+            self.sel = Some(self.read_selection(index));
+        }
+        if matches!(self.screen, Screen::Fields | Screen::Raw) {
+            self.load_inspector(index);
+        }
+    }
+    fn load_inspector(&mut self, index: usize) {
+        let width = layout::inner_w(
+            layout::compute_layout(self.width, self.height, Screen::Fields).inspector,
+        );
         if self.cached_entry == Some(index)
             && self.cached_width == width
             && self.cached_raw == self.raw()
@@ -355,17 +443,16 @@ impl State {
         } else {
             None
         };
-        self.cached_lines.clear();
-        match load_record(&self.file, &self.entries[index], self.raw(), width) {
-            Ok((lines, error)) => {
-                self.cached_lines = lines;
-                self.cached_error = error;
-            }
-            Err(e) => {
-                self.cached_lines.clear();
-                self.cached_error = Some(format!("Read error: {e}"));
-            }
-        }
+        let sel = self
+            .sel
+            .as_ref()
+            .expect("selection loaded before the inspector");
+        self.cached_error = sel.err.clone();
+        self.cached_lines = sel
+            .root
+            .as_ref()
+            .map(|root| inspector_lines(root, self.screen == Screen::Raw, width))
+            .unwrap_or_default();
         self.cached_entry = Some(index);
         self.cached_width = width;
         self.cached_raw = self.raw();
@@ -530,7 +617,10 @@ fn draw(frame: &mut ratatui::Frame, state: &State) {
     }
     let w = state.width as usize;
     frame.render_widget(Paragraph::new(state.header(t, w)), l.header);
-    view_inspect::draw_inspect(frame, &l, state, t);
+    match state.screen {
+        Screen::Overview => view_overview::draw_overview(frame, &l, state, t),
+        Screen::Fields | Screen::Raw => view_inspect::draw_inspect(frame, &l, state, t),
+    }
     frame.render_widget(Paragraph::new(state.footer(t, w)), l.footer);
     if state.help {
         frame.render_widget(Clear, Rect::new(0, 1, state.width, state.height - 2));
@@ -618,8 +708,33 @@ fn handle(state: &mut State, key: KeyEvent) -> bool {
     state.done
 }
 
+/// Scans every record's metrics off the event loop, so first paint never
+/// waits on a large file.
+fn spawn_scan(path: &Path, state: &State) -> mpsc::Receiver<columns::ScanChunk> {
+    let (tx, rx) = mpsc::channel();
+    if state.agg.done {
+        return rx;
+    }
+    let (path, entries, schema) = (path.to_owned(), Arc::clone(&state.entries), state.schema);
+    std::thread::spawn(move || {
+        let Ok(file) = File::open(path) else { return };
+        let mut start = 0;
+        while start < entries.len() {
+            let Ok(chunk) = columns::scan_chunk(&file, &entries, schema, start) else {
+                return;
+            };
+            start += chunk.rows.len();
+            if tx.send(chunk).is_err() {
+                return;
+            }
+        }
+    });
+    rx
+}
+
 pub fn run(path: &Path, color: bool) -> Result<(), String> {
     let mut state = State::open(path, color).map_err(|e| format!("{}: {e}", path.display()))?;
+    let scan = spawn_scan(path, &state);
     crossterm::terminal::enable_raw_mode().map_err(|e| e.to_string())?;
     let mut stdout = io::stdout();
     if let Err(error) = crossterm::execute!(stdout, crossterm::terminal::EnterAlternateScreen) {
@@ -635,11 +750,14 @@ pub fn run(path: &Path, color: bool) -> Result<(), String> {
         Ok(mut terminal) => {
             let result = (|| -> io::Result<()> {
                 loop {
+                    while let Ok(chunk) = scan.try_recv() {
+                        state.on_scan_chunk(chunk);
+                    }
                     let size = terminal.size()?;
                     (state.width, state.height) = (size.width, size.height);
                     state.prepare();
                     terminal.draw(|frame| draw(frame, &state))?;
-                    if event::poll(Duration::from_millis(150))?
+                    if event::poll(Duration::from_millis(100))?
                         && let Event::Key(key) = event::read()?
                         && handle(&mut state, key)
                     {

@@ -3,6 +3,8 @@
 
 use ratatui::style::{Color, Modifier, Style};
 
+use super::columns::Status;
+
 use super::fields::ValueKind;
 
 #[derive(Clone, Copy)]
@@ -16,6 +18,7 @@ pub(super) enum Slot {
     Key,
     Asst,
     Tool,
+    Ok,
     Err,
     Sel,
     Code,
@@ -34,6 +37,7 @@ fn rgb(slot: Slot) -> (u8, u8, u8) {
         Slot::Key => (0xad, 0xd7, 0xff),
         Slot::Asst => (0xfc, 0xc5, 0xe9),
         Slot::Tool | Slot::Match => (0xff, 0xfa, 0xc2),
+        Slot::Ok => (0x5f, 0xb3, 0xa1),
         Slot::Err => (0xd0, 0x67, 0x9d),
         Slot::Code => (0x17, 0x19, 0x22),
     }
@@ -90,6 +94,79 @@ impl Theme {
 
     pub(super) fn dim(self) -> Style {
         self.fg(Style::new(), Slot::Dim)
+    }
+
+    pub(super) fn sub(self) -> Style {
+        self.fg(Style::new(), Slot::Sub)
+    }
+
+    pub(super) fn faint(self) -> Style {
+        self.fg(Style::new(), Slot::Faint)
+    }
+
+    pub(super) fn heading(self) -> Style {
+        self.fg(Self::bold(), Slot::Key)
+    }
+
+    pub(super) fn slow(self) -> Style {
+        self.fg(Self::bold(), Slot::Tool)
+    }
+
+    pub(super) fn accent(self) -> Style {
+        self.fg(Style::new(), Slot::Acc)
+    }
+
+    pub(super) fn error(self) -> Style {
+        self.fg(Style::new(), Slot::Err)
+    }
+
+    /// Puts a style on the selection highlight: a background in colour,
+    /// reverse video without it.
+    pub(super) fn on_sel(self, style: Style) -> Style {
+        if self.colored {
+            self.bg(style, Slot::Sel)
+        } else {
+            style.add_modifier(Modifier::REVERSED)
+        }
+    }
+
+    pub(super) fn role(self, role: &str) -> Style {
+        let slot = match role {
+            "system" => Slot::Dim,
+            "user" => Slot::Key,
+            "assistant" => Slot::Asst,
+            "tool" => Slot::Tool,
+            _ => Slot::Sub,
+        };
+        self.fg(Style::new(), slot)
+    }
+
+    /// Fills role strips. Without colour each role gets its own shade.
+    pub(super) fn role_glyph(self, role: &str) -> &'static str {
+        if self.colored {
+            return "█";
+        }
+        match role {
+            "system" => "░",
+            "user" => "▒",
+            "assistant" => "▓",
+            "tool" => "█",
+            _ => "▪",
+        }
+    }
+
+    /// A record's status dot and its style. Without colour the glyph itself
+    /// tells errors apart.
+    pub(super) fn status(self, status: Status) -> (&'static str, Style) {
+        let plain = Style::new();
+        match (status, self.colored) {
+            (Status::Unscanned, _) => (" ", plain),
+            (Status::Error, false) => ("✕", plain),
+            (Status::None, false) => ("·", plain),
+            (Status::Ok, _) => ("●", self.fg(plain, Slot::Ok)),
+            (Status::Error, true) => ("●", self.fg(plain, Slot::Err)),
+            (Status::None, true) => ("●", self.fg(plain, Slot::Faint)),
+        }
     }
 
     pub(super) fn key_hint(self) -> Style {
