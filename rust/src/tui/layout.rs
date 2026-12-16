@@ -7,7 +7,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use super::keys::Screen;
 use super::theme::Theme;
 
-/// Every panel position the screen draws. Rects a screen does not use stay
+/// every panel position the screen draws. Rects a screen does not use stay
 /// empty.
 pub(super) struct Layout {
     pub(super) too_small: bool,
@@ -23,10 +23,10 @@ pub(super) struct Layout {
     pub(super) outline: Rect,
 }
 
-/// Fits four-digit record numbers and a status dot.
+/// fits four-digit record numbers and a status dot.
 const RAIL_WIDTH: u16 = 10;
 
-/// The only place that turns a terminal size into panel sizes; wrapping,
+/// the only place that turns a terminal size into panel sizes; wrapping,
 /// paging and drawing all read the same rects.
 pub(super) fn compute_layout(width: u16, height: u16, screen: Screen) -> Layout {
     let body = Rect::new(0, 1, width, height.saturating_sub(2));
@@ -95,7 +95,7 @@ pub(super) fn compute_layout(width: u16, height: u16, screen: Screen) -> Layout 
     l
 }
 
-/// Width inside a panel's border and one column of padding on each side.
+/// width inside a panel's border and one column of padding on each side.
 pub(super) fn inner_w(r: Rect) -> usize {
     (r.width as usize).saturating_sub(4).max(1)
 }
@@ -108,7 +108,7 @@ pub(super) fn width(s: &str) -> usize {
     UnicodeWidthStr::width(s)
 }
 
-/// Cuts s to at most w cells, ending in tail when it had to cut.
+/// cuts s to at most w cells, ending in tail when it had to cut.
 pub(super) fn truncate(s: &str, w: usize, tail: &str) -> String {
     if width(s) <= w {
         return s.to_owned();
@@ -130,7 +130,7 @@ pub(super) fn truncate(s: &str, w: usize, tail: &str) -> String {
     out
 }
 
-/// A rounded box with one column of padding. A title is set into the top
+/// a rounded box with one column of padding. A title is set into the top
 /// border, a right title at its far end.
 pub(super) fn panel(t: Theme, focused: bool, title: &str, rtitle: &str, w: u16) -> Block<'static> {
     let block = Block::new()
@@ -171,14 +171,14 @@ pub(super) fn pad_left(s: &str, w: usize) -> String {
     format!("{}{s}", " ".repeat(w.saturating_sub(width(s))))
 }
 
-/// Fits s to exactly w cells, cutting with an ellipsis.
+/// fits s to exactly w cells, cutting with an ellipsis.
 pub(super) fn pad_right(s: &str, w: usize) -> String {
     let s = truncate(s, w, "…");
     let pad = w.saturating_sub(width(&s));
     s + &" ".repeat(pad)
 }
 
-/// Builds a row from styled runs cut to width. A selected row carries its
+/// builds a row from styled runs cut to width. A selected row carries its
 /// highlight under every run and out to the edge.
 pub(super) fn row(
     t: Theme,

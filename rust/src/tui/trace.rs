@@ -9,7 +9,7 @@ fn items(value: Option<&Value>) -> &[Value] {
     }
 }
 
-/// Walks traces[] -> nodes[] -> message in document order. A message is an
+/// walks traces[] -> nodes[] -> message in document order. A message is an
 /// object whose "role" is a string that is not blank. The fields inspector
 /// anchors and the chat blocks both come from here, so their indexes agree.
 pub(super) fn message_nodes(root: &Value) -> Vec<(&Value, String)> {
@@ -32,13 +32,12 @@ pub(super) fn message_nodes(root: &Value) -> Vec<(&Value, String)> {
     out
 }
 
-/// One message of an agent trace.
 #[derive(Clone, Debug)]
 pub(super) struct TraceMessage {
     pub(super) role: String,
     pub(super) name: String,
     pub(super) text: String,
-    /// A message without text shows its other fields instead.
+    /// a message without text shows its other fields instead.
     pub(super) fields: Vec<(String, String)>,
 }
 
@@ -73,8 +72,6 @@ fn string_field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str)
 }
 
-/// The readable body of a message: its content (a string or the text of
-/// content parts) followed by one line per tool call.
 fn message_text(msg: &Value) -> String {
     let mut parts = Vec::new();
     match msg.get("content") {
@@ -111,7 +108,7 @@ fn message_text(msg: &Value) -> String {
     parts.join("\n")
 }
 
-/// One run of same-role messages in a role strip, sized by its share of the
+/// one run of same-role messages in a role strip, sized by its share of the
 /// conversation's text.
 pub(super) struct RoleShare<'a> {
     pub(super) role: &'a str,

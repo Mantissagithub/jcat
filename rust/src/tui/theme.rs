@@ -25,7 +25,7 @@ pub(super) enum Slot {
     Match,
 }
 
-/// The Poimandres palette.
+/// the Poimandres palette.
 fn rgb(slot: Slot) -> (u8, u8, u8) {
     match slot {
         Slot::Bg => (0x1b, 0x1e, 0x28),
@@ -43,8 +43,8 @@ fn rgb(slot: Slot) -> (u8, u8, u8) {
     }
 }
 
-/// A theme without a palette has no way to name a colour, so `--color never`
-/// cannot leak one.
+/// with colour off every slot reads as the terminal default, so `--color never`
+/// cannot leak a colour.
 #[derive(Clone, Copy)]
 pub(super) struct Theme {
     colored: bool,
@@ -120,7 +120,7 @@ impl Theme {
         self.fg(Style::new(), Slot::Err)
     }
 
-    /// Puts a style on the selection highlight: a background in colour,
+    /// puts a style on the selection highlight: a background in colour,
     /// reverse video without it.
     pub(super) fn on_sel(self, style: Style) -> Style {
         if self.colored {
@@ -141,7 +141,7 @@ impl Theme {
         self.fg(Style::new(), slot)
     }
 
-    /// Fills role strips. Without colour each role gets its own shade.
+    /// fills role strips. Without colour each role gets its own shade.
     pub(super) fn role_glyph(self, role: &str) -> &'static str {
         if self.colored {
             return "█";
@@ -155,7 +155,7 @@ impl Theme {
         }
     }
 
-    /// A record's status dot and its style. Without colour the glyph itself
+    /// a record's status dot and its style. Without colour the glyph itself
     /// tells errors apart.
     pub(super) fn status(self, status: Status) -> (&'static str, Style) {
         let plain = Style::new();
@@ -240,7 +240,7 @@ impl Theme {
     }
 }
 
-/// Embedded documents always render with the palette; the inspector shows the
+/// embedded documents always render with the palette; the inspector shows the
 /// plain text beside them when colour is off.
 pub(crate) fn markdown_skin() -> termimad::MadSkin {
     use termimad::crossterm::style::Color as Term;

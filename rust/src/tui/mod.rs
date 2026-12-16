@@ -134,7 +134,6 @@ fn index_file(path: &Path) -> io::Result<Vec<Entry>> {
     Ok(entries)
 }
 
-/// Reads one record without its line ending.
 fn read_entry(mut file: &File, entry: &Entry) -> io::Result<Vec<u8>> {
     file.seek(SeekFrom::Start(entry.offset))?;
     let mut raw = vec![0; entry.len as usize];
@@ -145,7 +144,7 @@ fn read_entry(mut file: &File, entry: &Entry) -> io::Result<Vec<u8>> {
     Ok(raw)
 }
 
-/// Everything parsed from the selected record. The inspector, the overview
+/// everything parsed from the selected record. The inspector, the overview
 /// summary and chat all derive from it, so a record is read and parsed once per
 /// visit.
 struct Selection {
@@ -245,7 +244,7 @@ impl State {
     fn start_search(&mut self, target: SearchTarget) {
         self.prompt = Some((target, String::new()));
     }
-    /// Clears the focused search; with nothing to clear, back to the
+    /// clears the focused search; with nothing to clear, back to the
     /// overview.
     fn esc_inspect(&mut self) {
         let query = match self.focus {
@@ -270,7 +269,7 @@ impl State {
             }
         }
     }
-    /// A read error while filtering shows in the inspector rather than
+    /// a read error while filtering shows in the inspector rather than
     /// closing the viewer.
     fn apply_filter(&mut self) {
         if let Err(e) = self.filter() {
@@ -280,7 +279,7 @@ impl State {
     fn layout(&self) -> layout::Layout {
         layout::compute_layout(self.width, self.height, self.screen)
     }
-    /// How many records the screen's record list shows; one row of the
+    /// how many records the screen's record list shows; one row of the
     /// overview table is its column header.
     fn list_rows(&self) -> usize {
         let l = self.layout();
@@ -293,7 +292,7 @@ impl State {
     fn inspector_rows(&self) -> usize {
         layout::rows(layout::compute_layout(self.width, self.height, Screen::Fields).inspector)
     }
-    /// Brings the caches in line with the selection, the screen and the
+    /// brings the caches in line with the selection, the screen and the
     /// terminal size. Each step is a no-op when its key matches.
     fn prepare(&mut self) {
         self.update_selected();
@@ -677,8 +676,6 @@ fn draw(frame: &mut ratatui::Frame, state: &State) {
     }
 }
 
-/// Routes a key press to the search prompt or the binding table and
-/// reports whether the viewer should quit.
 fn handle(state: &mut State, key: KeyEvent) -> bool {
     if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
         return true;
@@ -715,7 +712,7 @@ fn handle(state: &mut State, key: KeyEvent) -> bool {
     state.done
 }
 
-/// Scans every record's metrics off the event loop, so first paint never
+/// scans every record's metrics off the event loop, so first paint never
 /// waits on a large file.
 fn spawn_scan(path: &Path, state: &State) -> mpsc::Receiver<columns::ScanChunk> {
     let (tx, rx) = mpsc::channel();

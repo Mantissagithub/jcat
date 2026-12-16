@@ -7,8 +7,6 @@ use super::*;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
-/// Draws the state at a terminal size and returns the screen's text, one
-/// line per row.
 fn render(state: &mut State, width: u16, height: u16) -> String {
     (state.width, state.height) = (width, height);
     state.prepare();
@@ -424,7 +422,7 @@ const TRACE: &str = concat!(
     r#"{"message":{"role":"assistant","content":"Fixed with one timestamp."}}]}]}"#
 );
 
-/// Opens records as a file and sizes the viewer; the temp dir lives as long
+/// opens records as a file and sizes the viewer; the temp dir lives as long
 /// as the state.
 fn open(color: bool, width: u16, height: u16, records: &[&str]) -> (tempfile::TempDir, State) {
     let dir = tempfile::tempdir().unwrap();
@@ -507,7 +505,6 @@ fn scan_all(state: &mut State) {
     }
 }
 
-/// The cells of the first screen row whose text contains needle.
 fn row_with(state: &mut State, needle: &str) -> Vec<ratatui::buffer::Cell> {
     let (w, h) = (state.width, state.height);
     state.prepare();

@@ -301,7 +301,7 @@ pub(super) fn append_rendered_field(
     }
 }
 
-/// Wraps one rendered row, whose plain text is row, keeping each segment's
+/// wraps one rendered row, whose plain text is row, keeping each segment's
 /// styled spans.
 pub(super) fn wrap_styled(
     row: &str,
@@ -409,7 +409,6 @@ pub(super) fn folded_index(text: &str, query: &str) -> Option<usize> {
         .and_then(|index| source_offsets.get(index).copied())
 }
 
-/// Cuts s to n characters, the last of them an ellipsis when it had to cut.
 pub(super) fn truncate_chars(s: &str, n: usize) -> String {
     if s.chars().count() <= n {
         return s.to_owned();

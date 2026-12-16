@@ -29,7 +29,7 @@ pub(super) enum Status {
     Error,
 }
 
-/// One decoded value. Which of status, num and text matters depends on the
+/// one decoded value. Which of status, num and text matters depends on the
 /// column.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Cell {
@@ -38,7 +38,7 @@ pub(super) struct Cell {
     pub(super) text: String,
 }
 
-/// A record's cells, indexed by column; None when the record lacks the value.
+/// a record's cells, indexed by column; None when the record lacks the value.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Cells([Option<Cell>; COLUMNS]);
 
@@ -48,7 +48,7 @@ impl Cells {
     }
 }
 
-/// A candidate's decode gets None when the record lacks the path. It returns
+/// a candidate's decode gets None when the record lacks the path. It returns
 /// None for a value of the wrong shape, so an object under "message" is
 /// never taken for a title.
 struct Candidate {
@@ -123,7 +123,7 @@ fn status_word(s: &str) -> Status {
     }
 }
 
-/// A JSON string; null reads as empty, as Go's decoder does.
+/// a JSON string; null reads as empty, as Go's decoder does.
 fn string_of(v: &RawValue) -> Option<String> {
     if v.get() == "null" {
         return Some(String::new());
@@ -153,7 +153,7 @@ fn bool_status(v: Option<&RawValue>) -> Option<Cell> {
     })
 }
 
-/// An "error" field: absent or empty means success.
+/// an "error" field: absent or empty means success.
 fn presence_status(v: Option<&RawValue>) -> Option<Cell> {
     let empty = matches!(
         v.map_or("", |v| v.get().trim()),
@@ -200,7 +200,7 @@ fn millis(v: Option<&RawValue>) -> Option<Cell> {
     })
 }
 
-/// Bare numbers are milliseconds; strings are Go durations such as "1.5s".
+/// bare numbers are milliseconds; strings are Go durations such as "1.5s".
 fn millis_or_duration(v: Option<&RawValue>) -> Option<Cell> {
     millis(v).or_else(|| {
         go_duration_ms(string_of(v?)?.trim()).map(|num| Cell {
@@ -214,7 +214,7 @@ fn count(v: Option<&RawValue>) -> Option<Cell> {
     millis(v).filter(|c| c.num >= 0.0)
 }
 
-/// Parses Go's time.ParseDuration syntax, such as "1h2m" or "-1.5s", into
+/// parses Go's time.ParseDuration syntax, such as "1h2m" or "-1.5s", into
 /// milliseconds.
 fn go_duration_ms(s: &str) -> Option<f64> {
     let (sign, mut rest) = match s.strip_prefix('-') {
@@ -252,7 +252,7 @@ fn go_duration_ms(s: &str) -> Option<f64> {
     Some(sign * total)
 }
 
-/// Per column, the index of the chosen candidate. The default detects
+/// per column, the index of the chosen candidate. The default detects
 /// nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Schema([Option<u8>; COLUMNS]);
@@ -262,7 +262,7 @@ impl Schema {
         self.0[c as usize].is_some()
     }
 
-    /// Names a detected column after its source field, e.g. "event".
+    /// names a detected column after its source field, e.g. "event".
     pub(super) fn label(self, c: Column, fallback: &'static str) -> &'static str {
         match self.0[c as usize] {
             Some(i) => CANDIDATES[c as usize][i as usize].path.last().unwrap(),
@@ -304,7 +304,7 @@ const SAMPLE_BYTES: u64 = 8 << 20;
 pub(super) const SCAN_CHUNK_RECORDS: usize = 2048;
 const SCAN_CHUNK_BYTES: u64 = 4 << 20;
 
-/// Reads entries [start, end) in one read, stopping at max_records or once
+/// reads entries [start, end) in one read, stopping at max_records or once
 /// max_bytes is exceeded (always at least one record).
 fn read_span(
     mut file: &File,
@@ -337,7 +337,7 @@ fn record_bytes<'a>(buf: &'a [u8], base: u64, e: &Entry) -> &'a [u8] {
     raw
 }
 
-/// Decodes a record's top level only, and a nested object only along the
+/// decodes a record's top level only, and a nested object only along the
 /// paths asked for.
 struct Record<'a>(Option<HashMap<String, &'a RawValue>>);
 
@@ -359,7 +359,7 @@ impl<'a> Record<'a> {
     }
 }
 
-/// Picks, for each column, the first candidate that decodes on any record at
+/// picks, for each column, the first candidate that decodes on any record at
 /// the head of the file. The sample is bounded so opening a large file stays
 /// fast.
 pub(super) fn detect_schema(file: &File, entries: &[Entry]) -> Schema {
@@ -392,7 +392,7 @@ pub(super) fn detect_schema(file: &File, entries: &[Entry]) -> Schema {
     schema
 }
 
-/// Serves the background scan, the visible-row fill and the selected record
+/// serves the background scan, the visible-row fill and the selected record
 /// alike.
 pub(super) fn extract(raw: &[u8], schema: Schema) -> Cells {
     let mut cells = Cells::default();
@@ -412,7 +412,7 @@ pub(super) fn extract(raw: &[u8], schema: Schema) -> Cells {
     cells
 }
 
-/// The numeric row kept for every record of the file; text lives in the
+/// the numeric row kept for every record of the file; text lives in the
 /// bounded previews cache instead.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Metrics {
@@ -491,7 +491,7 @@ impl Aggregate {
     }
 }
 
-/// Buckets latencies on a log scale (2% wide), so percentiles update while
+/// buckets latencies on a log scale (2% wide), so percentiles update while
 /// the scan runs without keeping every value.
 #[derive(Clone, Debug)]
 pub(super) struct LatencyHistogram {
@@ -549,7 +549,7 @@ impl LatencyHistogram {
     }
 }
 
-/// The metrics of entries [start, start + rows.len()).
+/// the metrics of entries [start, start + rows.len()).
 pub(super) struct ScanChunk {
     pub(super) start: usize,
     pub(super) rows: Vec<Metrics>,
@@ -578,7 +578,7 @@ pub(super) fn scan_chunk(
 }
 
 impl super::State {
-    /// Merges a chunk only when it is the next one expected, so a replayed or
+    /// merges a chunk only when it is the next one expected, so a replayed or
     /// stale chunk cannot count twice.
     pub(super) fn on_scan_chunk(&mut self, chunk: ScanChunk) {
         if chunk.start != self.scan_next {

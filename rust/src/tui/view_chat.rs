@@ -12,7 +12,7 @@ use super::trace::TraceMessage;
 use super::view_overview::{fmt_count, fmt_latency, message_preview, role_strip};
 use super::{Focus, State};
 
-/// A position in the conversation, not a screen row, so resizing and folding
+/// a position in the conversation, not a screen row, so resizing and folding
 /// keep the reader on the same message.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct ChatCursor {
@@ -27,7 +27,7 @@ struct ChatBlock {
     body: Vec<Line<'static>>,
 }
 
-/// The rendered conversation for one record at one width. Folds and the
+/// the rendered conversation for one record at one width. Folds and the
 /// cursor survive a resize and reset on another record.
 #[derive(Default)]
 pub(super) struct ChatState {
@@ -46,7 +46,7 @@ impl ChatState {
         }
     }
 
-    /// Keeps the cursor inside the conversation; the last message may scroll
+    /// keeps the cursor inside the conversation; the last message may scroll
     /// up to the top of the pane but no further.
     fn clamp(&mut self) {
         let Some(last) = self.blocks.len().checked_sub(1) else {
@@ -140,7 +140,7 @@ impl State {
         c.clamp();
     }
 
-    /// Opens fields on the message being read; anchors and chat blocks come
+    /// opens fields on the message being read; anchors and chat blocks come
     /// from the same trace walk, so their indexes agree.
     pub(super) fn fields_at_message(&mut self) {
         let msg = self.chat.cursor.msg;
@@ -176,7 +176,7 @@ fn build_chat(t: Theme, msgs: &[TraceMessage], w: usize) -> Vec<ChatBlock> {
         .collect()
 }
 
-/// Renders Markdown and XML the way the fields inspector does; tool output
+/// renders Markdown and XML the way the fields inspector does; tool output
 /// reads as a code block and system prompts recede.
 fn message_body(t: Theme, msg: &TraceMessage, w: usize) -> Vec<Line<'static>> {
     if msg.text.is_empty() {

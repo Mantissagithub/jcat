@@ -380,7 +380,6 @@ fn conversation_preview(
     lines
 }
 
-/// One line of a message: Markdown marks dropped, lines joined with " · ".
 pub(super) fn message_preview(text: &str) -> String {
     let stripped = text.replace("**", "").replace("__", "").replace('`', "");
     stripped
@@ -418,7 +417,6 @@ pub(super) fn role_strip(t: Theme, msgs: &[TraceMessage], w: usize) -> Line<'sta
     Line::from(spans)
 }
 
-/// Previews a record that is not a trace: its top-level fields, one row each.
 fn first_fields(t: Theme, root: &Value, w: usize, room: usize) -> Vec<Line<'static>> {
     let mut lines = vec![Line::styled("fields", t.heading())];
     let Value::Object(fields) = root else {

@@ -5,7 +5,6 @@ use super::layout::{truncate, width};
 use super::theme::Theme;
 use super::{Focus, SearchTarget, State};
 
-/// What the body shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Screen {
     Overview,
@@ -14,7 +13,7 @@ pub(super) enum Screen {
     Raw,
 }
 
-/// One row of the key table. Dispatch, the footer, the help text and the
+/// one row of the key table. Dispatch, the footer, the help text and the
 /// header tabs all read the table. Rows earlier in a screen's list keep
 /// their footer hint longest when the terminal is narrow.
 pub(super) struct Binding {
@@ -41,7 +40,7 @@ const fn bind(
     }
 }
 
-/// A second key row that shares the row above's label in the help text.
+/// a second key row that shares the row above's label in the help text.
 const fn also(keys: &'static [&'static str], act: fn(&mut State)) -> Binding {
     bind(keys, "", "", "", act)
 }
@@ -300,7 +299,6 @@ impl Screen {
     }
 }
 
-/// The name a binding row uses for a key press.
 pub(super) fn key_name(key: KeyEvent) -> Option<String> {
     Some(match key.code {
         KeyCode::Char(' ') => "space".into(),
@@ -321,7 +319,6 @@ pub(super) fn key_name(key: KeyEvent) -> Option<String> {
 }
 
 impl State {
-    /// Handles one key press outside the search prompt.
     pub(super) fn key(&mut self, name: &str) {
         if name == "q" {
             self.done = true;
@@ -344,7 +341,7 @@ impl State {
         self.prepare();
     }
 
-    /// Lists the active hints, dropping them from the right until the line
+    /// lists the active hints, dropping them from the right until the line
     /// fits.
     pub(super) fn footer(&self, t: Theme, w: usize) -> Line<'static> {
         if self.help {
