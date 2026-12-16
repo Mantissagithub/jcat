@@ -47,11 +47,23 @@ go build -trimpath -ldflags '-s -w' -o jcat-go .
 
 Both viewers open on an overview. A stats strip shows ok and error counts, latency p50/p95, and token totals, and fills in while a background scan reads the file. The record table detects status, title, latency, and token columns from common field names such as `status`, `level`, `task`, `event`, `latency_ms`, `duration_ms`, and `usage.input_tokens`. Error records are red and the slowest ones amber. The right pane summarizes the selected record. Press `Enter` to open a record: traces open as a chat, and other records open in the fields inspector. Press `c`, `f`, or `r` to switch between chat, fields, and raw JSON, and `Esc` to go back.
 
-<img alt="jcat overview: stats strip, record table with status dots and latency bars, and a summary of the selected trace" src="assets/jcat-overview.png" width="720">
+`jcat` (Rust):
+
+<img alt="jcat (Rust) overview: stats strip, record table with status dots and latency bars, and a summary of the selected trace" src="assets/jcat-overview.png" width="720">
+
+`jgcat` (Go):
+
+<img alt="jgcat (Go) overview: stats strip, record table with status dots and latency bars, and a summary of the selected trace" src="assets/jgcat-overview.png" width="720">
 
 In chat, each message is a block coloured by role. `[` and `]` move between messages, `space` folds the current one, and `J`/`K` move to the next or previous record. System prompts start folded. An outline pane lists the messages and the run's stats.
 
-<img alt="jcat chat view: a trace shown as role-coloured messages with an outline and run stats" src="assets/jcat-chat.png" width="720">
+`jcat` (Rust):
+
+<img alt="jcat (Rust) chat view: a trace shown as role-coloured messages with an outline and run stats" src="assets/jcat-chat.png" width="720">
+
+`jgcat` (Go):
+
+<img alt="jgcat (Go) chat view: a trace shown as role-coloured messages with an outline and run stats" src="assets/jgcat-chat.png" width="720">
 
 Both implementations render Markdown and XML inside JSONL string fields in the inspector. Fields with recognizable Markdown syntax show formatted headings, emphasis, lists, and code. Fields containing XML show highlighted tags and indented elements, with mixed text and `xml:space` preserved. Press `r` to inspect the original strings in raw JSON.
 
