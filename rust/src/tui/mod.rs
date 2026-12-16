@@ -6,6 +6,7 @@ mod layout;
 mod tests;
 pub(crate) mod theme;
 mod trace;
+mod view_chat;
 mod view_inspect;
 mod view_overview;
 
@@ -88,6 +89,7 @@ struct State {
     metrics: Vec<Metrics>,
     agg: Aggregate,
     scan_next: usize,
+    chat: view_chat::ChatState,
 }
 
 fn index_file(path: &Path) -> io::Result<Vec<Entry>> {
@@ -143,8 +145,8 @@ fn read_entry(mut file: &File, entry: &Entry) -> io::Result<Vec<u8>> {
     Ok(raw)
 }
 
-/// Everything parsed from the selected record. The inspector and the
-/// overview summary derive from it, so a record is read and parsed once per
+/// Everything parsed from the selected record. The inspector, the overview
+/// summary and chat all derive from it, so a record is read and parsed once per
 /// visit.
 struct Selection {
     entry: usize,
@@ -195,6 +197,7 @@ impl State {
             metrics: vec![Metrics::default(); entries.len()],
             agg,
             scan_next: 0,
+            chat: view_chat::ChatState::default(),
             file,
             width: 80,
             height: 24,
@@ -283,6 +286,7 @@ impl State {
         let l = self.layout();
         match self.screen {
             Screen::Overview => layout::rows(l.table).saturating_sub(1).max(1),
+            Screen::Chat => layout::rows(l.rail),
             Screen::Fields | Screen::Raw => layout::rows(l.list),
         }
     }
@@ -423,8 +427,10 @@ impl State {
         if self.sel.as_ref().is_none_or(|sel| sel.entry != index) {
             self.sel = Some(self.read_selection(index));
         }
-        if matches!(self.screen, Screen::Fields | Screen::Raw) {
-            self.load_inspector(index);
+        match self.screen {
+            Screen::Fields | Screen::Raw => self.load_inspector(index),
+            Screen::Chat => self.sync_chat(index),
+            Screen::Overview => {}
         }
     }
     fn load_inspector(&mut self, index: usize) {
@@ -619,6 +625,7 @@ fn draw(frame: &mut ratatui::Frame, state: &State) {
     frame.render_widget(Paragraph::new(state.header(t, w)), l.header);
     match state.screen {
         Screen::Overview => view_overview::draw_overview(frame, &l, state, t),
+        Screen::Chat => view_chat::draw_chat(frame, &l, state, t),
         Screen::Fields | Screen::Raw => view_inspect::draw_inspect(frame, &l, state, t),
     }
     frame.render_widget(Paragraph::new(state.footer(t, w)), l.footer);

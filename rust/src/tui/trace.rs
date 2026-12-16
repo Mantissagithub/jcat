@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use super::fields::safe_text;
+use super::fields::{node_preview, safe_text};
 
 fn items(value: Option<&Value>) -> &[Value] {
     match value {
@@ -38,6 +38,8 @@ pub(super) struct TraceMessage {
     pub(super) role: String,
     pub(super) name: String,
     pub(super) text: String,
+    /// A message without text shows its other fields instead.
+    pub(super) fields: Vec<(String, String)>,
 }
 
 pub(super) fn trace_messages(root: &Value) -> Vec<TraceMessage> {
@@ -48,10 +50,20 @@ pub(super) fn trace_messages(root: &Value) -> Vec<TraceMessage> {
                 .filter(|n| !n.is_empty())
                 .or_else(|| string_field(msg, "tool_name"))
                 .unwrap_or("");
+            let text = message_text(msg);
+            let fields = match msg {
+                Value::Object(o) if text.is_empty() => o
+                    .iter()
+                    .filter(|(k, _)| *k != "role" && *k != "name")
+                    .map(|(k, v)| (safe_text(k), node_preview(v)))
+                    .collect(),
+                _ => Vec::new(),
+            };
             TraceMessage {
                 role,
                 name: safe_text(name),
-                text: message_text(msg),
+                text,
+                fields,
             }
         })
         .collect()

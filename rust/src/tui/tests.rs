@@ -585,7 +585,7 @@ fn overview_summary_previews_the_selected_record() {
             "plain summary is missing {want:?}:\n{text}"
         );
     }
-    assert!(!text.contains("conversation"));
+    assert!(!text.contains("conversation") && !text.contains("open chat"));
 }
 
 #[test]
@@ -648,6 +648,12 @@ fn screen_keys_from_the_overview() {
         ("r", Screen::Fields),
         ("esc", Screen::Overview),
         ("f", Screen::Fields),
+        ("esc", Screen::Overview),
+        ("c", Screen::Chat),
+        ("r", Screen::Raw),
+        ("c", Screen::Chat),
+        ("esc", Screen::Overview),
+        ("enter", Screen::Chat),
         ("esc", Screen::Overview),
         ("j", Screen::Overview),
         ("enter", Screen::Fields),
@@ -841,4 +847,136 @@ fn scan_chunks_merge_once_and_in_order() {
     assert_eq!(state.agg.tokens_in, 2 * n as u64);
     let p95 = state.agg.latency.quantile(0.95);
     assert!((2350.0..=2500.0).contains(&p95), "p95 = {p95}");
+}
+
+#[test]
+fn chat_shows_the_conversation_with_system_folded() {
+    let (_dir, mut state) = open(false, 120, 32, &[TRACE, PLAIN]);
+    press(&mut state, &["enter"]);
+    let text = view(&mut state);
+    for want in [
+        "fix flaky retry test",
+        "run-0001",
+        "▸ SYSTEM  You are a coding agent.",
+        "USER",
+        "2/5",
+        "• reproduce it",
+        "TOOL  bash",
+        "--- FAIL: TestRetry (0.10s)",
+        "<plan>",
+        "outline",
+        "share by length",
+        "agent-large",
+    ] {
+        assert!(text.contains(want), "chat is missing {want:?}:\n{text}");
+    }
+    assert!(
+        !text.contains("## Task"),
+        "Markdown should be rendered:\n{text}"
+    );
+    press(&mut state, &["space"]);
+    let text = view(&mut state);
+    assert!(
+        !text.contains("▸ SYSTEM") && text.contains("┃ You are a coding agent."),
+        "{text}"
+    );
+}
+
+#[test]
+fn chat_brackets_move_between_messages() {
+    let (_dir, mut state) = open(false, 120, 32, &[TRACE]);
+    press(&mut state, &["c", "]", "]", "]"]);
+    assert!(
+        view(&mut state).contains("▏┃ 4  tool·bash"),
+        "{}",
+        view(&mut state)
+    );
+    press(&mut state, &["["]);
+    assert!(view(&mut state).contains("▏┃ 3  assistant"));
+    press(&mut state, &["j", "j"]);
+    let text = render(&mut state, 140, 40);
+    assert_eq!(
+        state.chat.cursor.msg, 2,
+        "resizing lost the current message"
+    );
+    assert!(text.contains("▏┃ 3  assistant"));
+    press(&mut state, &["f"]);
+    assert_eq!(state.screen, Screen::Fields);
+    assert!(
+        view(&mut state).contains("Message 3/5 · assistant"),
+        "{}",
+        view(&mut state)
+    );
+}
+
+#[test]
+fn chat_record_keys_and_placeholder() {
+    let (_dir, mut state) = open(false, 120, 32, &[TRACE, PLAIN, TRACE]);
+    press(&mut state, &["enter", "]", "J"]);
+    let text = view(&mut state);
+    assert_eq!(state.selected, 1);
+    assert!(
+        text.contains("no trace messages · f fields · r raw"),
+        "{text}"
+    );
+    assert!(text.contains("triage OOM in worker pool"), "{text}");
+    press(&mut state, &["J"]);
+    assert_eq!(state.selected, 2);
+    assert_eq!(
+        state.chat.cursor.msg, 0,
+        "a new record opens at its first message"
+    );
+    assert!(
+        view(&mut state).contains("▸ SYSTEM"),
+        "folds reset on a new record"
+    );
+    press(&mut state, &["K", "K"]);
+    assert_eq!((state.selected, state.screen), (0, Screen::Chat));
+    press(&mut state, &["esc"]);
+    assert_eq!((state.selected, state.screen), (0, Screen::Overview));
+}
+
+#[test]
+fn chat_hides_the_outline_on_narrow_terminals() {
+    let (_dir, mut state) = open(false, 99, 30, &[TRACE]);
+    press(&mut state, &["c"]);
+    let text = view(&mut state);
+    assert!(!text.contains("outline") && text.contains("USER"), "{text}");
+}
+
+#[test]
+fn chat_scroll_stays_inside_the_conversation() {
+    let (_dir, mut state) = open(false, 120, 32, &[TRACE]);
+    press(&mut state, &["c", "k", "pgup"]);
+    assert_eq!(state.chat.cursor, view_chat::ChatCursor::default());
+    press(&mut state, &["end", "pgdown", "pgdown", "j"]);
+    assert_eq!(state.chat.cursor.msg, 4);
+    assert!(view(&mut state).contains("5/5"));
+    press(&mut state, &["home"]);
+    assert_eq!(state.chat.cursor, view_chat::ChatCursor::default());
+}
+
+#[test]
+fn every_screen_fits_the_terminal() {
+    let long = format!(
+        r#"{{"key_{}":"{}","n":{}}}"#,
+        "k".repeat(90),
+        "value ".repeat(60),
+        "9".repeat(150)
+    );
+    for (w, h) in [(120, 32), (80, 24), (60, 12)] {
+        let (_dir, mut state) = open(true, w, h, &[&long, TRACE]);
+        for keys in [
+            &[][..],
+            &["c"],
+            &["c", "J"],
+            &["r"],
+            &["r", "tab", "l"],
+            &["?"],
+        ] {
+            press(&mut state, keys);
+            let text = view(&mut state);
+            assert_eq!(text.lines().count(), h as usize, "{w}x{h} after {keys:?}");
+        }
+    }
 }

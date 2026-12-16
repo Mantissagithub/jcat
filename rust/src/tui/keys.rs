@@ -9,6 +9,7 @@ use super::{Focus, SearchTarget, State};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Screen {
     Overview,
+    Chat,
     Fields,
     Raw,
 }
@@ -45,15 +46,18 @@ const fn also(keys: &'static [&'static str], act: fn(&mut State)) -> Binding {
     bind(keys, "", "", "", act)
 }
 
-pub(super) const TABS: [Screen; 3] = [Screen::Overview, Screen::Fields, Screen::Raw];
+pub(super) const TABS: [Screen; 4] = [Screen::Overview, Screen::Chat, Screen::Fields, Screen::Raw];
 
 const OVERVIEW: &[Binding] = &[
     bind(
         &["enter"],
         "Enter",
         "open",
-        "Open the record in fields",
-        |s| s.set_screen(Screen::Fields),
+        "Open the record: chat for traces, fields otherwise",
+        |s| {
+            let trace = s.sel.as_ref().is_some_and(|sel| !sel.messages.is_empty());
+            s.set_screen(if trace { Screen::Chat } else { Screen::Fields })
+        },
     ),
     bind(
         &["j", "down"],
@@ -63,6 +67,13 @@ const OVERVIEW: &[Binding] = &[
         |s| s.move_selection(1),
     ),
     also(&["k", "up"], |s| s.move_selection(-1)),
+    bind(
+        &["c"],
+        "c",
+        "chat",
+        "Read the record as a conversation",
+        |s| s.set_screen(Screen::Chat),
+    ),
     bind(&["f"], "f", "fields", "Inspect every field", |s| {
         s.set_screen(Screen::Fields)
     }),
@@ -98,7 +109,54 @@ const GLOBAL: &[Binding] = &[
     bind(&["q"], "q", "quit", "Quit (also Ctrl-C)", |s| s.done = true),
 ];
 
-const fn inspect(other: &'static str, toggle: fn(&mut State)) -> [Binding; 17] {
+const CHAT: &[Binding] = &[
+    bind(&["["], "[ ]", "message", "Previous or next message", |s| {
+        s.chat.jump(-1)
+    }),
+    also(&["]"], |s| s.chat.jump(1)),
+    bind(&["J"], "J/K", "record", "Next or previous record", |s| {
+        s.move_selection(1)
+    }),
+    also(&["K"], |s| s.move_selection(-1)),
+    bind(
+        &["space"],
+        "space",
+        "fold",
+        "Fold or unfold the current message",
+        |s| s.chat.toggle_fold(),
+    ),
+    bind(
+        &["j", "down"],
+        "j/k",
+        "scroll",
+        "Scroll the conversation",
+        |s| s.chat.scroll(1),
+    ),
+    also(&["k", "up"], |s| s.chat.scroll(-1)),
+    bind(
+        &["f"],
+        "f",
+        "fields",
+        "Inspect every field, at the current message",
+        State::fields_at_message,
+    ),
+    bind(&["r"], "r", "raw", "Show the record as JSON", |s| {
+        s.set_screen(Screen::Raw)
+    }),
+    bind(&["esc"], "Esc", "back", "Back to the overview", |s| {
+        s.set_screen(Screen::Overview)
+    }),
+    bind(&["pgdown"], "PgUp/PgDn", "", "Scroll a page", |s| {
+        s.chat.scroll(s.chat_rows() as isize - 1)
+    }),
+    also(&["pgup"], |s| s.chat.scroll(1 - s.chat_rows() as isize)),
+    bind(&["home"], "Home/End", "", "First or last message", |s| {
+        s.chat.home()
+    }),
+    also(&["end"], |s| s.chat.end()),
+];
+
+const fn inspect(other: &'static str, toggle: fn(&mut State)) -> [Binding; 18] {
     [
         bind(&["tab"], "Tab", "focus", "Switch panels", |s| {
             s.focus = match s.focus {
@@ -149,6 +207,13 @@ const fn inspect(other: &'static str, toggle: fn(&mut State)) -> [Binding; 17] {
             |s| s.jump_match(true),
         ),
         also(&["N"], |s| s.jump_match(false)),
+        bind(
+            &["c"],
+            "c",
+            "chat",
+            "Read the record as a conversation",
+            |s| s.set_screen(Screen::Chat),
+        ),
         bind(&["f"], "f", "", "Inspect every field", |s| {
             s.set_screen(Screen::Fields)
         }),
@@ -211,13 +276,14 @@ const fn inspect(other: &'static str, toggle: fn(&mut State)) -> [Binding; 17] {
     ]
 }
 
-const FIELDS: [Binding; 17] = inspect("raw", |s| s.set_screen(Screen::Raw));
-const RAW: [Binding; 17] = inspect("fields", |s| s.set_screen(Screen::Fields));
+const FIELDS: [Binding; 18] = inspect("raw", |s| s.set_screen(Screen::Raw));
+const RAW: [Binding; 18] = inspect("fields", |s| s.set_screen(Screen::Fields));
 
 impl Screen {
     pub(super) fn tab(self) -> &'static str {
         match self {
             Screen::Overview => "overview",
+            Screen::Chat => "chat",
             Screen::Fields => "fields",
             Screen::Raw => "raw",
         }
@@ -226,6 +292,7 @@ impl Screen {
     fn bindings(self) -> impl Iterator<Item = &'static Binding> {
         let own: &'static [Binding] = match self {
             Screen::Overview => OVERVIEW,
+            Screen::Chat => CHAT,
             Screen::Fields => &FIELDS,
             Screen::Raw => &RAW,
         };
@@ -293,7 +360,7 @@ impl State {
                 self.entries.len(),
                 self.search_lines.len()
             ),
-            Screen::Overview => " ".into(),
+            Screen::Overview | Screen::Chat => " ".into(),
         };
         if width(&prefix) > w {
             return Line::styled(truncate(&prefix, w, ""), t.dim());

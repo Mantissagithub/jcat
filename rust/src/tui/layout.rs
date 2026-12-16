@@ -18,7 +18,13 @@ pub(super) struct Layout {
     pub(super) stats: Rect,
     pub(super) table: Rect,
     pub(super) summary: Rect,
+    pub(super) rail: Rect,
+    pub(super) chat: Rect,
+    pub(super) outline: Rect,
 }
+
+/// Fits four-digit record numbers and a status dot.
+const RAIL_WIDTH: u16 = 10;
 
 /// The only place that turns a terminal size into panel sizes; wrapping,
 /// paging and drawing all read the same rects.
@@ -33,6 +39,9 @@ pub(super) fn compute_layout(width: u16, height: u16, screen: Screen) -> Layout 
         stats: Rect::default(),
         table: Rect::default(),
         summary: Rect::default(),
+        rail: Rect::default(),
+        chat: Rect::default(),
+        outline: Rect::default(),
     };
     match screen {
         Screen::Overview => {
@@ -51,6 +60,23 @@ pub(super) fn compute_layout(width: u16, height: u16, screen: Screen) -> Layout 
                 x: table,
                 width: width - table,
                 ..rest
+            };
+        }
+        Screen::Chat => {
+            let outline = if width >= 100 { (width / 4).max(22) } else { 0 };
+            l.rail = Rect {
+                width: RAIL_WIDTH.min(width),
+                ..body
+            };
+            l.chat = Rect {
+                x: l.rail.width,
+                width: width.saturating_sub(l.rail.width + outline),
+                ..body
+            };
+            l.outline = Rect {
+                x: width - outline,
+                width: outline,
+                ..body
             };
         }
         Screen::Fields | Screen::Raw => {

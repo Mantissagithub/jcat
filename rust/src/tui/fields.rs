@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use ratatui::text::{Span, Text};
+use ratatui::text::{Line, Span, Text};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -281,26 +281,7 @@ pub(super) fn append_rendered_field(
     let search_text: Arc<str> = Arc::from(plain.join("\n"));
     let mut offset = 0;
     for (row, line) in plain.iter().zip(rendered.lines) {
-        let mut spans = line.spans.into_iter().peekable();
-        let mut span_start = 0;
-        for (value, start, end) in wrap_segments(row, width) {
-            let mut styled = Vec::new();
-            while let Some(span) = spans.peek() {
-                let span_end = span_start + span.content.len();
-                let from = start.max(span_start);
-                let to = end.min(span_end);
-                if from < to {
-                    styled.push(Span::styled(
-                        span.content[from - span_start..to - span_start].to_owned(),
-                        span.style,
-                    ));
-                }
-                if span_end > end {
-                    break;
-                }
-                spans.next();
-                span_start = span_end;
-            }
+        for (value, start, end, styled) in wrap_styled(row, line, width) {
             lines.push(DisplayLine {
                 depth,
                 label: label.to_owned(),
@@ -318,6 +299,39 @@ pub(super) fn append_rendered_field(
         }
         offset += row.len() + 1;
     }
+}
+
+/// Wraps one rendered row, whose plain text is row, keeping each segment's
+/// styled spans.
+pub(super) fn wrap_styled(
+    row: &str,
+    line: Line<'static>,
+    width: usize,
+) -> Vec<(String, usize, usize, Vec<Span<'static>>)> {
+    let mut spans = line.spans.into_iter().peekable();
+    let mut span_start = 0;
+    let mut out = Vec::new();
+    for (value, start, end) in wrap_segments(row, width) {
+        let mut styled = Vec::new();
+        while let Some(span) = spans.peek() {
+            let span_end = span_start + span.content.len();
+            let from = start.max(span_start);
+            let to = end.min(span_end);
+            if from < to {
+                styled.push(Span::styled(
+                    span.content[from - span_start..to - span_start].to_owned(),
+                    span.style,
+                ));
+            }
+            if span_end > end {
+                break;
+            }
+            spans.next();
+            span_start = span_end;
+        }
+        out.push((value, start, end, styled));
+    }
+    out
 }
 
 pub(crate) fn safe_text(text: &str) -> String {
@@ -401,4 +415,17 @@ pub(super) fn truncate_chars(s: &str, n: usize) -> String {
         return s.to_owned();
     }
     s.chars().take(n.saturating_sub(1)).chain(['…']).collect()
+}
+
+pub(super) fn node_preview(v: &serde_json::Value) -> String {
+    use serde_json::Value;
+    match v {
+        Value::Object(o) => format!("Object · {} fields", o.len()),
+        Value::Array(a) => format!("Array · {} items", a.len()),
+        Value::String(s) => safe_text(s)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
+        other => other.to_string(),
+    }
 }

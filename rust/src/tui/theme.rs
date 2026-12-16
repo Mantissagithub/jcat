@@ -169,6 +169,10 @@ impl Theme {
         }
     }
 
+    pub(super) fn code(self) -> Style {
+        self.bg(self.text(), Slot::Code)
+    }
+
     pub(super) fn key_hint(self) -> Style {
         self.fg(Self::bold(), Slot::Txt)
     }

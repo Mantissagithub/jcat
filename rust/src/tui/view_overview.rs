@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::State;
 use super::columns::{Column, Status};
-use super::fields::{safe_text, wrap_segments};
+use super::fields::{node_preview, safe_text, wrap_segments};
 use super::layout::{Layout, inner_w, pad_left, pad_right, panel, row, rows, truncate, width};
 use super::theme::Theme;
 use super::trace::{TraceMessage, role_shares};
@@ -284,7 +284,7 @@ fn record_summary(frame: &mut ratatui::Frame, area: Rect, state: &State, t: Them
         lines.push(Line::styled(c.text.clone(), t.dim()));
     }
     lines.push(Line::raw(""));
-    let hints = vec![
+    let mut hints = vec![
         Span::styled("f", t.key_hint()),
         Span::styled(" all fields   ", t.dim()),
         Span::styled("r", t.key_hint()),
@@ -297,6 +297,13 @@ fn record_summary(frame: &mut ratatui::Frame, area: Rect, state: &State, t: Them
         }
     } else if !sel.messages.is_empty() {
         lines.extend(conversation_preview(t, &sel.messages, inner, room));
+        hints.splice(
+            0..0,
+            [
+                Span::styled("c", t.key_hint()),
+                Span::styled(" open chat   ", t.dim()),
+            ],
+        );
     } else if let Some(root) = &sel.root {
         lines.extend(first_fields(t, root, inner, room));
     }
@@ -446,16 +453,4 @@ fn first_fields(t: Theme, root: &Value, w: usize, room: usize) -> Vec<Line<'stat
         ]));
     }
     lines
-}
-
-pub(super) fn node_preview(v: &Value) -> String {
-    match v {
-        Value::Object(o) => format!("Object · {} fields", o.len()),
-        Value::Array(a) => format!("Array · {} items", a.len()),
-        Value::String(s) => safe_text(s)
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" "),
-        other => other.to_string(),
-    }
 }
