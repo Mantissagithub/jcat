@@ -2,6 +2,7 @@ mod fields;
 #[cfg(test)]
 mod tests;
 pub(crate) mod theme;
+mod trace;
 mod view_inspect;
 
 use std::collections::HashMap;

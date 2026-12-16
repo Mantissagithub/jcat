@@ -29,38 +29,9 @@ pub(super) struct DisplayLine {
     pub(super) message_role: Option<String>,
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum FieldPath {
-    Other,
-    Record,
-    Traces,
-    Trace,
-    Nodes,
-    Node,
-    Message,
-}
-
-impl FieldPath {
-    fn field(self, key: &str) -> Self {
-        match (self, key) {
-            (Self::Record, "traces") => Self::Traces,
-            (Self::Trace, "nodes") => Self::Nodes,
-            (Self::Node, "message") => Self::Message,
-            _ => Self::Other,
-        }
-    }
-
-    fn item(self) -> Self {
-        match self {
-            Self::Traces => Self::Trace,
-            Self::Nodes => Self::Node,
-            _ => Self::Other,
-        }
-    }
-}
-
 pub(super) fn display_fields(value: &serde_json::Value, width: usize) -> Vec<DisplayLine> {
     let mut walk = FieldWalk {
+        anchors: super::trace::message_nodes(value),
         lines: Vec::new(),
         width: width.max(18),
         sequence: 0,
@@ -79,25 +50,21 @@ pub(super) fn display_fields(value: &serde_json::Value, width: usize) -> Vec<Dis
             end: 0,
             message_role: None,
         }),
-        serde_json::Value::Object(object) => walk.object(object, 0, FieldPath::Record),
-        _ => walk.value(("Value", 8), value, 0, FieldPath::Other),
+        serde_json::Value::Object(object) => walk.object(object, 0),
+        _ => walk.value(("Value", 8), value, 0),
     }
     walk.lines
 }
 
-pub(super) struct FieldWalk {
+pub(super) struct FieldWalk<'a> {
+    pub(super) anchors: Vec<(&'a serde_json::Value, String)>,
     pub(super) lines: Vec<DisplayLine>,
     pub(super) width: usize,
     pub(super) sequence: usize,
 }
 
-impl FieldWalk {
-    fn object(
-        &mut self,
-        object: &serde_json::Map<String, serde_json::Value>,
-        depth: usize,
-        path: FieldPath,
-    ) {
+impl FieldWalk<'_> {
+    fn object(&mut self, object: &serde_json::Map<String, serde_json::Value>, depth: usize) {
         let label_width = object
             .keys()
             .map(|key| UnicodeWidthStr::width(safe_text(key).as_str()))
@@ -124,9 +91,9 @@ impl FieldWalk {
                         message_role: None,
                     });
                 }
-                self.value(("", 0), value, depth, path.field(key));
+                self.value(("", 0), value, depth);
             } else {
-                self.value((&label, label_width), value, depth, path.field(key));
+                self.value((&label, label_width), value, depth);
             }
         }
     }
@@ -136,7 +103,6 @@ impl FieldWalk {
         (label, label_width): (&str, usize),
         value: &serde_json::Value,
         depth: usize,
-        path: FieldPath,
     ) {
         self.sequence += 1;
         let source_id = self.sequence;
@@ -180,18 +146,14 @@ impl FieldWalk {
                         0,
                         0,
                     );
-                    if matches!(path, FieldPath::Message)
-                        && let Some(role) = object.get("role").and_then(serde_json::Value::as_str)
+                    if let Some((_, role)) = self
+                        .anchors
+                        .iter()
+                        .find(|(node, _)| std::ptr::eq(*node, value))
                     {
-                        let role = safe_text(role)
-                            .split_whitespace()
-                            .collect::<Vec<_>>()
-                            .join(" ");
-                        if !role.is_empty() {
-                            self.lines.last_mut().unwrap().message_role = Some(role);
-                        }
+                        self.lines.last_mut().unwrap().message_role = Some(role.clone());
                     }
-                    self.object(object, depth + 1, path);
+                    self.object(object, depth + 1);
                 }
             }
             serde_json::Value::Array(items) => {
@@ -218,7 +180,6 @@ impl FieldWalk {
                             (&format!("{:0item_width$}", index + 1), item_width),
                             item,
                             depth + 1,
-                            path.item(),
                         );
                     }
                 }

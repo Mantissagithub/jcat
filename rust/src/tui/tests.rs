@@ -396,3 +396,14 @@ fn no_colour_draws_no_colour_and_colour_uses_the_palette() {
         }
     }
 }
+
+#[test]
+fn field_anchors_follow_the_trace_path_only() {
+    let raw = r#"{"metadata":{"message":{"role":"ignored"}},"traces":[{"nodes":[{"message":{"role":" tool\n  call ","name":"bash","content":"ok"}},{"message":{"role":"  "}},{"message":"text"},{"message":{"role":1}}]},{"nodes":[{"message":{"role":"assistant","content":"done"}}]}]}"#;
+    let value: serde_json::Value = serde_json::from_str(raw).unwrap();
+    let roles = display_fields(&value, 80)
+        .into_iter()
+        .filter_map(|line| line.message_role)
+        .collect::<Vec<_>>();
+    assert_eq!(roles, ["tool call", "assistant"]);
+}
