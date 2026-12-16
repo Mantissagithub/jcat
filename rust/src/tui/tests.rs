@@ -43,7 +43,7 @@ fn jumps_between_trace_messages_without_scrolling_their_content() {
     state.prepare();
     assert_eq!(state.messages.len(), 2);
     let press = |state: &mut State, key| {
-        handle(state, KeyEvent::new(key, KeyModifiers::NONE)).unwrap();
+        handle(state, KeyEvent::new(key, KeyModifiers::NONE));
     };
 
     press(&mut state, KeyCode::Char(']'));
@@ -64,7 +64,7 @@ fn jumps_between_trace_messages_without_scrolling_their_content() {
     assert_eq!(state.inspector_scroll, state.messages[0].row);
     press(&mut state, KeyCode::Char('r'));
     press(&mut state, KeyCode::Char(']'));
-    assert!(state.raw_mode && state.messages.is_empty());
+    assert!(state.raw() && state.messages.is_empty());
     press(&mut state, KeyCode::Char('r'));
     press(&mut state, KeyCode::Tab);
     press(&mut state, KeyCode::Char('j'));
@@ -111,7 +111,7 @@ fn renders_embedded_documents_and_preserves_raw_json() {
     state.right_query = Some("searchable text".into());
     state.rebuild_search_lines();
     assert_eq!(state.search_lines.len(), 1);
-    state.raw_mode = true;
+    state.set_screen(Screen::Raw);
     state.prepare();
     assert!(
         state
@@ -168,44 +168,36 @@ fn focused_search_prompt_filters_and_finds_inspector_lines() {
     )
     .unwrap();
     let mut state = State::open(&path, false).unwrap();
-    assert!(
-        !handle(
-            &mut state,
-            KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE)
-        )
-        .unwrap()
-    );
+    assert!(!handle(
+        &mut state,
+        KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE)
+    ));
     for c in "REQUEST".chars() {
         handle(
             &mut state,
             KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
-        )
-        .unwrap();
+        );
     }
     handle(
         &mut state,
         KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
-    )
-    .unwrap();
+    );
     assert_eq!(state.visible, vec![1]);
-    handle(&mut state, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)).unwrap();
+    handle(&mut state, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
     handle(
         &mut state,
         KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE),
-    )
-    .unwrap();
+    );
     for c in "SLOW LANE".chars() {
         handle(
             &mut state,
             KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
-        )
-        .unwrap();
+        );
     }
     handle(
         &mut state,
         KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
-    )
-    .unwrap();
+    );
     assert_eq!(state.search_lines.len(), 1);
     assert_eq!(state.search_lines[0].0, 1);
     assert!(
@@ -216,8 +208,7 @@ fn focused_search_prompt_filters_and_finds_inspector_lines() {
     handle(
         &mut state,
         KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE),
-    )
-    .unwrap();
+    );
     let row = state.search_lines[0].0;
     assert!(
         (state.inspector_scroll..state.inspector_scroll + state.inspector_rows()).contains(&row)
@@ -397,15 +388,94 @@ fn paging_moves_by_the_rows_drawn() {
     std::fs::write(&path, format!("{{\"a\":\"{}\"}}\n", "line\\n".repeat(200))).unwrap();
     let mut state = State::open(&path, false).unwrap();
     let before = render(&mut state, 120, 32);
-    handle(&mut state, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)).unwrap();
+    handle(&mut state, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
     handle(
         &mut state,
         KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE),
-    )
-    .unwrap();
+    );
     let drawn = before
         .lines()
         .filter(|l| l.contains("line") && !l.contains("source line"))
         .count();
     assert_eq!(state.inspector_scroll, drawn);
+}
+
+const TRACE: &str = concat!(
+    r#"{"run_id":"run-0001","status":"ok","latency_ms":48211,"usage":{"input_tokens":18342,"output_tokens":3057},"model":"agent-large","task":"fix flaky retry test","traces":[{"nodes":["#,
+    r#"{"message":{"role":"system","content":"You are a coding agent."}},"#,
+    r###"{"message":{"role":"user","content":"## Task\nThe `retry` test **fails**.\n\n- reproduce it"}},"###,
+    r#"{"message":{"role":"assistant","content":"<plan><step id=\"1\">Run it</step></plan>"}},"#,
+    r#"{"message":{"role":"tool","name":"bash","content":"--- FAIL: TestRetry (0.10s)\nFAIL"}},"#,
+    r#"{"message":{"role":"assistant","content":"Fixed with one timestamp."}}]}]}"#
+);
+
+/// Opens records as a file and sizes the viewer; the temp dir lives as long
+/// as the state.
+fn open(color: bool, width: u16, height: u16, records: &[&str]) -> (tempfile::TempDir, State) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("traces.jsonl");
+    std::fs::write(&path, records.join("\n") + "\n").unwrap();
+    let mut state = State::open(&path, color).unwrap();
+    (state.width, state.height) = (width, height);
+    state.prepare();
+    (dir, state)
+}
+
+fn press(state: &mut State, keys: &[&str]) {
+    for key in keys {
+        state.key(key);
+    }
+}
+
+fn view(state: &mut State) -> String {
+    render(state, state.width, state.height)
+}
+
+#[test]
+fn footer_drops_hints_to_fit_the_width() {
+    let (_dir, state) = open(false, 200, 32, &[TRACE]);
+    let wide = state.footer(Theme::new(false), 200).to_string();
+    assert!(
+        wide.contains("q quit") && wide.contains("Tab focus"),
+        "{wide}"
+    );
+    for w in [50, 64, 80] {
+        for screen in [Screen::Fields, Screen::Raw] {
+            let mut state = open(false, 200, 32, &[TRACE]).1;
+            state.set_screen(screen);
+            let footer = state.footer(Theme::new(false), w).to_string();
+            assert!(footer.chars().count() <= w, "{screen:?} at {w}: {footer:?}");
+            assert!(!footer.ends_with("   "), "{footer:?}");
+        }
+    }
+}
+
+#[test]
+fn help_lists_the_screens_bindings() {
+    let (_dir, mut state) = open(false, 120, 32, &[TRACE]);
+    press(&mut state, &["?"]);
+    let text = view(&mut state);
+    assert!(text.contains("KEYS · FIELDS") && text.contains("Toggle Fields / Raw JSON"));
+    assert!(text.contains("SEARCH MANUAL"), "{text}");
+    press(&mut state, &["?", "r", "?"]);
+    assert!(view(&mut state).contains("KEYS · RAW"));
+}
+
+#[test]
+fn header_lights_the_current_screen_tab() {
+    let (_dir, mut state) = open(false, 120, 32, &[TRACE]);
+    for key in ["", "r", "r"] {
+        press(&mut state, &[key]);
+        let header = state.header(Theme::new(false), 120);
+        for tab in keys::TABS {
+            let lit = header.spans.iter().any(|span| {
+                span.content.trim() == tab.tab()
+                    && span
+                        .style
+                        .add_modifier
+                        .contains(ratatui::style::Modifier::REVERSED)
+            });
+            assert_eq!(lit, tab == state.screen, "{:?} on {:?}", tab, state.screen);
+        }
+    }
 }

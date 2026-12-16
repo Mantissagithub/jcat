@@ -92,6 +92,10 @@ impl Theme {
         self.fg(Style::new(), Slot::Dim)
     }
 
+    pub(super) fn key_hint(self) -> Style {
+        self.fg(Self::bold(), Slot::Txt)
+    }
+
     pub(super) fn label(self) -> Style {
         self.fg(Self::bold(), Slot::Acc)
     }

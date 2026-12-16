@@ -1,22 +1,13 @@
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Clear, List, ListItem, ListState, Paragraph, Wrap};
+use ratatui::widgets::{List, ListItem, ListState, Paragraph};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::fields::{DisplayLine, ValueKind};
-use super::layout::{inner_w, panel, rows, truncate};
+use super::layout::{Layout, inner_w, panel, rows, truncate};
 use super::theme::Theme;
-use super::{Focus, SearchTarget, State};
-
-fn centered(area: Rect, width: u16, height: u16) -> Rect {
-    Rect {
-        x: area.x + area.width.saturating_sub(width) / 2,
-        y: area.y + area.height.saturating_sub(height) / 2,
-        width: width.min(area.width),
-        height: height.min(area.height),
-    }
-}
+use super::{Focus, State};
 
 fn slice_cells(text: &str, skip: usize, take: usize) -> String {
     let mut result = String::new();
@@ -108,73 +99,9 @@ fn json_line(line: &str, query: Option<&str>, t: Theme) -> Line<'static> {
     Line::from(spans)
 }
 
-pub(super) fn draw(frame: &mut ratatui::Frame, state: &State) {
-    let t = Theme::new(state.color);
-    let l = state.layout();
-    if l.too_small {
-        frame.render_widget(
-            Paragraph::new("Resize terminal to at least 50 columns × 10 rows (q quits)."),
-            frame.area(),
-        );
-        return;
-    }
-    let mode = if state.raw_mode {
-        " RAW JSON "
-    } else {
-        " FIELDS "
-    };
-    frame.render_widget(
-        Paragraph::new(Line::from(vec![
-            Span::styled(format!(" jcat  {}  ", state.source), t.label()),
-            Span::styled(mode, t.badge()),
-        ])),
-        l.header,
-    );
+pub(super) fn draw_inspect(frame: &mut ratatui::Frame, l: &Layout, state: &State, t: Theme) {
     list_panel(frame, l.list, state, t);
     inspector_panel(frame, l.inspector, state, t);
-    let footer = if let Some((target, prompt)) = &state.prompt {
-        let scope = match target {
-            SearchTarget::List => "Records",
-            SearchTarget::Inspector if state.raw_mode => "Raw JSON",
-            SearchTarget::Inspector => "Fields",
-        };
-        format!(" /{}: {}", scope, prompt)
-    } else if state.help {
-        " Esc close help".to_string()
-    } else {
-        let message_keys = if state.messages.is_empty() {
-            ""
-        } else {
-            "[ / ] messages · "
-        };
-        format!(
-            " {}/{} rows · {} matches · r fields/raw │ {message_keys}Tab focus · j/k move · / search · ? help · q quit",
-            state.visible.len(),
-            state.entries.len(),
-            state
-                .right_query
-                .as_ref()
-                .map_or(0, |_| state.search_lines.len())
-        )
-    };
-    frame.render_widget(Paragraph::new(footer).style(t.dim()), l.footer);
-    if state.help {
-        let area = frame.area();
-        let rect = centered(
-            area,
-            area.width.saturating_sub(8).min(74),
-            area.height.saturating_sub(4).min(18),
-        );
-        frame.render_widget(Clear, rect);
-        let manual = "Keys\n  Tab             Switch panels\n  j/k, ↑/↓        Select record or scroll inspector\n  PageUp/PageDown, Home/End\n  /               Search focused panel\n  Enter           Apply search; Esc cancels prompt\n  Esc             Clear active search\n  n/N             Next/previous matching row\n  [ / ]           Previous/next trace message in Fields\n  r               Toggle Fields / Raw JSON\n  h/l or ←/→    Scroll horizontally in either view\n  ?               Toggle this manual    q / Ctrl-C quit\n  Help: j/k or PgUp/PgDn scroll\n\nSearch manual\n  Records searches raw JSONL records. Fields searches displayed keys and values.\n  Raw JSON searches the selected pretty-printed record.\n  Search is case-insensitive literal text, not a regex or JSON field query.\n  Enter applies; Esc cancels or clears. No-results can be cleared with Esc.";
-        frame.render_widget(
-            Paragraph::new(manual)
-                .scroll((state.help_scroll, 0))
-                .block(panel(t, true, "Help / Search manual", "", rect.width))
-                .wrap(Wrap { trim: false }),
-            rect,
-        );
-    }
 }
 
 fn list_panel(frame: &mut ratatui::Frame, area: Rect, state: &State, t: Theme) {
@@ -211,7 +138,7 @@ fn list_panel(frame: &mut ratatui::Frame, area: Rect, state: &State, t: Theme) {
 }
 
 fn inspector_panel(frame: &mut ratatui::Frame, area: Rect, state: &State, t: Theme) {
-    let mode = if state.raw_mode { "Raw JSON" } else { "Fields" };
+    let mode = if state.raw() { "Raw JSON" } else { "Fields" };
     let title = state.selected_entry().map_or_else(
         || format!("{mode} · no records"),
         |index| {

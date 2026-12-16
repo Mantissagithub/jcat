@@ -1,4 +1,5 @@
 mod fields;
+mod keys;
 mod layout;
 #[cfg(test)]
 mod tests;
@@ -14,12 +15,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers};
+use keys::Screen;
+use ratatui::layout::Rect;
+use ratatui::widgets::{Clear, Paragraph};
 use ratatui::{Terminal, backend::CrosstermBackend};
 use unicode_width::UnicodeWidthStr;
 
 pub(crate) use fields::safe_text;
 use fields::{DisplayLine, ValueKind, display_fields, folded_index};
-use view_inspect::draw;
 
 const PREVIEW_CHARS: usize = 72;
 
@@ -59,10 +62,12 @@ struct State {
     right_query: Option<String>,
     prompt: Option<(SearchTarget, String)>,
     help: bool,
-    help_scroll: u16,
+    help_scroll: usize,
     inspector_scroll: usize,
     inspector_horizontal: usize,
-    raw_mode: bool,
+    screen: Screen,
+    done: bool,
+    size: u64,
     cached_raw: bool,
     cached_width: usize,
     cached_entry: Option<usize>,
@@ -173,6 +178,7 @@ impl State {
     fn open(path: &Path, color: bool) -> io::Result<Self> {
         let entries = index_file(path)?;
         let file = File::open(path)?;
+        let size = file.metadata()?.len();
         let visible = (0..entries.len()).collect();
         Ok(Self {
             file,
@@ -189,7 +195,9 @@ impl State {
             help_scroll: 0,
             inspector_scroll: 0,
             inspector_horizontal: 0,
-            raw_mode: false,
+            screen: Screen::Fields,
+            done: false,
+            size,
             cached_raw: false,
             cached_width: 0,
             cached_entry: None,
@@ -206,6 +214,38 @@ impl State {
             color,
             preview_cache: HashMap::new(),
         })
+    }
+    fn raw(&self) -> bool {
+        self.screen == Screen::Raw
+    }
+    fn set_screen(&mut self, screen: Screen) {
+        if screen != self.screen {
+            self.screen = screen;
+            self.inspector_scroll = 0;
+            self.inspector_horizontal = 0;
+        }
+    }
+    fn start_search(&mut self, target: SearchTarget) {
+        self.prompt = Some((target, String::new()));
+    }
+    fn clear_query(&mut self, focus: Focus) {
+        match focus {
+            Focus::List => {
+                self.left_query = None;
+                self.apply_filter();
+            }
+            Focus::Inspector => {
+                self.right_query = None;
+                self.rebuild_search_lines();
+            }
+        }
+    }
+    /// A read error while filtering shows in the inspector rather than
+    /// closing the viewer.
+    fn apply_filter(&mut self) {
+        if let Err(e) = self.filter() {
+            self.cached_error = Some(format!("search read error: {e}"));
+        }
     }
     fn layout(&self) -> layout::Layout {
         layout::compute_layout(self.width, self.height)
@@ -305,18 +345,18 @@ impl State {
         };
         if self.cached_entry == Some(index)
             && self.cached_width == width
-            && self.cached_raw == self.raw_mode
+            && self.cached_raw == self.raw()
         {
             return;
         }
-        let position = if self.cached_entry == Some(index) && self.cached_raw == self.raw_mode {
+        let position = if self.cached_entry == Some(index) && self.cached_raw == self.raw() {
             self.current_message()
                 .map(|message| (message, self.inspector_scroll - self.messages[message].row))
         } else {
             None
         };
         self.cached_lines.clear();
-        match load_record(&self.file, &self.entries[index], self.raw_mode, width) {
+        match load_record(&self.file, &self.entries[index], self.raw(), width) {
             Ok((lines, error)) => {
                 self.cached_lines = lines;
                 self.cached_error = error;
@@ -328,7 +368,7 @@ impl State {
         }
         self.cached_entry = Some(index);
         self.cached_width = width;
-        self.cached_raw = self.raw_mode;
+        self.cached_raw = self.raw();
         self.messages = self
             .cached_lines
             .iter()
@@ -478,25 +518,73 @@ fn record_matches(file: &File, entry: &Entry, query: &str) -> io::Result<bool> {
     Ok(String::from_utf8_lossy(&raw).to_lowercase().contains(query))
 }
 
-fn handle(state: &mut State, key: KeyEvent) -> Result<bool, String> {
-    if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
-        return Ok(true);
+fn draw(frame: &mut ratatui::Frame, state: &State) {
+    let t = theme::Theme::new(state.color);
+    let l = state.layout();
+    if l.too_small {
+        frame.render_widget(
+            Paragraph::new("Resize terminal to at least 50 columns × 10 rows (q quits)."),
+            frame.area(),
+        );
+        return;
     }
+    let w = state.width as usize;
+    frame.render_widget(Paragraph::new(state.header(t, w)), l.header);
+    view_inspect::draw_inspect(frame, &l, state, t);
+    frame.render_widget(Paragraph::new(state.footer(t, w)), l.footer);
     if state.help {
-        match key.code {
-            KeyCode::Char('q') => return Ok(true),
-            KeyCode::Esc | KeyCode::Char('?') => state.help = false,
-            KeyCode::Char('j') | KeyCode::Down => {
-                state.help_scroll = state.help_scroll.saturating_add(1)
-            }
-            KeyCode::Char('k') | KeyCode::Up => {
-                state.help_scroll = state.help_scroll.saturating_sub(1)
-            }
-            KeyCode::PageDown => state.help_scroll = state.help_scroll.saturating_add(8),
-            KeyCode::PageUp => state.help_scroll = state.help_scroll.saturating_sub(8),
-            _ => {}
-        }
-        return Ok(false);
+        frame.render_widget(Clear, Rect::new(0, 1, state.width, state.height - 2));
+        let body = Rect::new(0, 1, state.width.saturating_sub(8), state.height - 2);
+        let text = state.help_text();
+        let lines = text
+            .lines()
+            .skip(state.help_scroll)
+            .take(layout::rows(body));
+        frame.render_widget(
+            Paragraph::new(lines.map(str::to_owned).collect::<Vec<_>>().join("\n"))
+                .style(t.text())
+                .block(layout::panel(t, true, "", "", body.width)),
+            body,
+        );
+    }
+    if let Some((target, query)) = &state.prompt {
+        let scope = match target {
+            SearchTarget::List => "records",
+            SearchTarget::Inspector if state.raw() => "raw JSON",
+            SearchTarget::Inspector => "fields",
+        };
+        let w = state.width.saturating_sub(4).clamp(24, 76);
+        let area = Rect::new(
+            state.width.saturating_sub(w) / 2,
+            state.height.saturating_sub(6) / 2,
+            w.min(state.width),
+            6,
+        );
+        let lines = vec![
+            ratatui::text::Line::styled(format!("Search {scope}"), t.label()),
+            ratatui::text::Line::styled("Literal text · Enter apply · Esc cancel", t.dim()),
+            ratatui::text::Line::raw(""),
+            ratatui::text::Line::from(vec![
+                ratatui::text::Span::styled(
+                    "> ",
+                    t.fg(ratatui::style::Style::new(), theme::Slot::Key),
+                ),
+                ratatui::text::Span::styled(format!("{query}▏"), t.text()),
+            ]),
+        ];
+        frame.render_widget(Clear, area);
+        frame.render_widget(
+            Paragraph::new(lines).block(layout::panel(t, true, "", "", area.width)),
+            area,
+        );
+    }
+}
+
+/// Routes a key press to the search prompt or the binding table and
+/// reports whether the viewer should quit.
+fn handle(state: &mut State, key: KeyEvent) -> bool {
+    if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+        return true;
     }
     if let Some((target, mut prompt)) = state.prompt.take() {
         match key.code {
@@ -504,10 +592,7 @@ fn handle(state: &mut State, key: KeyEvent) -> Result<bool, String> {
             KeyCode::Enter => match target {
                 SearchTarget::List => {
                     state.left_query = (!prompt.is_empty()).then_some(prompt);
-                    state
-                        .filter()
-                        .map_err(|e| format!("search read error: {e}"))?;
-                    state.update_selected();
+                    state.apply_filter();
                 }
                 SearchTarget::Inspector => {
                     state.right_query = (!prompt.is_empty()).then_some(prompt);
@@ -524,108 +609,13 @@ fn handle(state: &mut State, key: KeyEvent) -> Result<bool, String> {
             }
             _ => state.prompt = Some((target, prompt)),
         }
-        return Ok(false);
+        state.prepare();
+        return false;
     }
-    match key.code {
-        KeyCode::Char('q') => return Ok(true),
-        KeyCode::Char('?') => state.help = true,
-        KeyCode::Tab => {
-            state.focus = if state.focus == Focus::List {
-                Focus::Inspector
-            } else {
-                Focus::List
-            }
-        }
-        KeyCode::Char('/') => {
-            state.prompt = Some((
-                if state.focus == Focus::List {
-                    SearchTarget::List
-                } else {
-                    SearchTarget::Inspector
-                },
-                String::new(),
-            ))
-        }
-        KeyCode::Esc => {
-            if state.focus == Focus::List {
-                state.left_query = None;
-                state
-                    .filter()
-                    .map_err(|e| format!("search read error: {e}"))?;
-            } else {
-                state.right_query = None;
-                state.rebuild_search_lines();
-            }
-        }
-        KeyCode::Char('j') | KeyCode::Down => {
-            if state.focus == Focus::List {
-                state.move_selection(1)
-            } else {
-                state.inspector_scroll = state.inspector_scroll.saturating_add(1);
-                state.inspector_horizontal = 0;
-            }
-        }
-        KeyCode::Char('h') | KeyCode::Left if state.focus == Focus::Inspector => {
-            state.inspector_horizontal = state.inspector_horizontal.saturating_sub(20)
-        }
-        KeyCode::Char('l') | KeyCode::Right if state.focus == Focus::Inspector => {
-            state.inspector_horizontal = state.inspector_horizontal.saturating_add(20)
-        }
-        KeyCode::Char('k') | KeyCode::Up => {
-            if state.focus == Focus::List {
-                state.move_selection(-1)
-            } else {
-                state.inspector_scroll = state.inspector_scroll.saturating_sub(1);
-                state.inspector_horizontal = 0;
-            }
-        }
-        KeyCode::Home => {
-            if state.focus == Focus::List {
-                state.move_to(0)
-            } else {
-                state.inspector_scroll = 0;
-                state.inspector_horizontal = 0;
-            }
-        }
-        KeyCode::End => {
-            if state.focus == Focus::List {
-                state.move_to(state.visible.len().saturating_sub(1))
-            } else {
-                state.inspector_scroll = state.last_inspector_row();
-            }
-        }
-        KeyCode::PageDown => {
-            if state.focus == Focus::List {
-                state.move_selection(state.list_rows() as isize)
-            } else {
-                state.inspector_scroll = state
-                    .inspector_scroll
-                    .saturating_add(state.inspector_rows())
-            }
-        }
-        KeyCode::PageUp => {
-            if state.focus == Focus::List {
-                state.move_selection(-(state.list_rows() as isize))
-            } else {
-                state.inspector_scroll = state
-                    .inspector_scroll
-                    .saturating_sub(state.inspector_rows())
-            }
-        }
-        KeyCode::Char('n') => state.jump_match(true),
-        KeyCode::Char('N') => state.jump_match(false),
-        KeyCode::Char('[') => state.jump_message(false),
-        KeyCode::Char(']') => state.jump_message(true),
-        KeyCode::Char('r') => {
-            state.raw_mode = !state.raw_mode;
-            state.cached_entry = None;
-            state.inspector_scroll = 0;
-            state.inspector_horizontal = 0;
-        }
-        _ => {}
+    if let Some(name) = keys::key_name(key) {
+        state.key(&name);
     }
-    state.prepare();
-    Ok(false)
+    state.done
 }
 
 pub fn run(path: &Path, color: bool) -> Result<(), String> {
@@ -651,7 +641,7 @@ pub fn run(path: &Path, color: bool) -> Result<(), String> {
                     terminal.draw(|frame| draw(frame, &state))?;
                     if event::poll(Duration::from_millis(150))?
                         && let Event::Key(key) = event::read()?
-                        && handle(&mut state, key).map_err(io::Error::other)?
+                        && handle(&mut state, key)
                     {
                         break;
                     }
